@@ -93,3 +93,6 @@ trade_management:
 
 news:
   blackout_minutes: 10         # no open/close ± this many minutes around high-impact USD news
+
+tradingview:
+  alert_expires: 2026-12-28    # Essential plan: alerts expire after max 2 months → renew & update this date
