@@ -102,3 +102,30 @@ Same period as the 15m test window (Oct 24 – Nov 27):
 | FOREX.com, FXCM:, Saxo | no trades (feed has no volume) | — |
 
 Verdict: not OANDA-specific — every CFD feed with tick volume is profitable with PF ≈ 1.9–2.1. On futures (real volume, different prices/rolls) it only breaks even over the full period, so the volume rule is calibrated to CFD tick volume — which is what FundingPips/MT5 uses.
+
+## Quarter-by-quarter & walk-forward (2026-11-28) — the important one
+
+### TradingView brokers, split by quarter (15m, same rules)
+| Broker | Jun 2026 | Q3 2026 | Q4 2026 (to Nov 27) |
+|---|---|---|---|
+| OANDA | PF 1.58 (17) | PF 1.65 (40) | PF 2.34 (36) |
+| Pepperstone | 1.15 (8) | 1.94 (23) | 2.54 (14) |
+| IC Markets | 1.41 (12) | 1.81 (33) | 2.43 (20) |
+| Capital.com | 1.33 (14) | 1.76 (34) | 3.36 (24) |
+| FXCM (FX:) | 0.89 (14) | 1.51 (42) | 3.34 (27) |
+TradingView Essential can't go before Jun 2026 on 15m (custom ranges = Premium).
+
+### Dukascopy 2024-Q1 → 2026-Q4 (Python port in research/, matches TV: PF 1.92 on Jun–Nov 2026)
+Live v3 rules, no cost: 424 trades, PF 1.11, +37R over 3 years. With $0.30 round-trip cost: PF 1.04.
+Per quarter (PF, no cost): 24Q1 1.29 · 24Q2 0.75 · 24Q3 1.45 · 24Q4 1.04 · 25Q1 0.95 · 25Q2 0.74 · 25Q3 0.99 · 25Q4 0.84 · 26Q1 0.93 · 26Q2 1.24 · **26Q3 1.59 · 26Q4 2.67**.
+→ The edge is concentrated in the period the rules were tuned on. On the 9 unseen quarters it is ≈ break-even.
+
+Unseen data (2024 → May 2026) breakdown: RSI retest −0.07R/trade (234 trades), VWAP continuation +0.25R, VWAP reversal +0.12R; shorts −25R, longs +30R (gold bull market).
+
+Adaptive volume thresholds (session percentile over trailing 60 days, calibrated on Jun–Nov 2026 only): PF 1.09 vs 1.11 fixed — no improvement. Session volume levels do drift a lot by quarter (London bars ≥2.5× session: 0.1%–2.8% of bars), but adapting the threshold doesn't create an edge.
+
+Walk-forward ($0.30 cost), PF train 24Q1–25Q2 / test 25Q3–26May / tuned Jun–Nov 26:
+live v3 0.96 / 0.91 / 1.96 · trend100 1.15 / 1.16 / 1.17 · trend50 1.05 / 1.23 / 1.34 · VWAP-only+trend50 1.28 / 1.08 / 2.10 · RSI-only 0.91 / 1.23 / 1.89 · no macro 1.11 / 0.93 / 1.42.
+Nothing is robustly strong; a daily-trend filter (prev close vs 100-day SMA) is the only thing positive in all three windows, but PF ~1.15 is thin.
+
+**Verdict:** v3's Jun–Nov 2026 results are mostly regime + fitting, not a durable edge.
