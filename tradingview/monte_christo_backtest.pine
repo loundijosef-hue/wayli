@@ -4,7 +4,7 @@
 // Smart break-even modes: fixed R, counter-volume, volume dry-up.
 // Every closed trade is written to Pine Logs:
 //   TRADE;<setup|session|v|b|L|d>;pnl;R;mfeR;counterVol(0/1);dryUp(0/1);entry time
-strategy("MC Backtest v3", overlay = true, initial_capital = 25000, currency = currency.USD,
+strategy("MC Backtest v4", overlay = true, initial_capital = 25000, currency = currency.USD,
          default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
          slippage = 15, commission_type = strategy.commission.cash_per_order, commission_value = 0,
          process_orders_on_close = true, max_lines_count = 50, margin_long = 5, margin_short = 5)
@@ -50,6 +50,32 @@ lvlMaxAtr = input.float(0.5,  "…ATR", step = 0.1, group = grpF)
 grpW = "80 / 20"
 window    = input.string("Full", "Window", options = ["Full", "Train (before split)", "Test (after split)"], group = grpW)
 splitTime = input.time(timestamp("2026-10-24T00:00:00"), "Split date", group = grpW)
+useSeason = input.bool(true, "Seasonal settings per quarter (v4)", group = grpW)
+
+// ── Seasonal table: [obos, htf, setups, vwapVol, rsiVol, targetR] ───────
+// obos: off | guard | extreme | pullback · htf: off | d50 | d100 | 4h | 4h+d100 · setups: all | vwap | rsi
+qParams(int y, int q) =>
+    switch
+        y == 2026 and q == 1 => array.from("guard", "d100",    "all",  "2.0", "1.0", "3")
+        y == 2026 and q == 2 => array.from("off",   "off",     "all",  "3.0", "1.5", "3")
+        y == 2026 and q == 3 => array.from("guard", "off",     "rsi",  "2.5", "1.2", "3")
+        y == 2026 and q == 4 => array.from("off",   "4h+d100", "all",  "2.5", "1.2", "3")
+        y == 2027 and q == 1 => array.from("off",   "off",     "rsi",  "2.0", "1.0", "3")
+        y == 2027 and q == 2 => array.from("off",   "d50",     "all",  "2.0", "1.0", "2")
+        y == 2027 and q == 3 => array.from("off",   "off",     "rsi",  "2.0", "1.0", "3")
+        y == 2027 and q == 4 => array.from("off",   "d50",     "rsi",  "2.0", "1.0", "3")   // provisional: recalibrate Jan 2027
+        => array.new_string(0)
+
+qY = year(time, "UTC")
+qQ = math.floor((month(time, "UTC") - 1) / 3) + 1
+qa = qParams(qY, qQ)
+hasQ = useSeason and array.size(qa) == 6
+qObos   = hasQ ? array.get(qa, 0) : "off"
+qHtf    = hasQ ? array.get(qa, 1) : "off"
+qSetups = hasQ ? array.get(qa, 2) : "all"
+vwapV   = hasQ ? str.tonumber(array.get(qa, 3)) : minVIntra
+rsiV    = hasQ ? str.tonumber(array.get(qa, 4)) : rsiMinV
+tgtR    = hasQ ? str.tonumber(array.get(qa, 5)) : targetR
 
 // ── Core data ───────────────────────────────────────────────────────────
 [vw, upB, loB] = ta.vwap(hlc3, timeframe.change("D"), bandMult)
@@ -61,6 +87,11 @@ sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
 ryChg  = request.security("FRED:DFII10", "D", (close - close[5])[1], lookahead = barmerge.lookahead_on) * 100
 dxyChg = request.security("TVC:DXY", "D", (close / close[5] - 1)[1], lookahead = barmerge.lookahead_on) * 100
 gvzPct = request.security("CBOE:GVZ", "D", ta.percentrank(close, 252)[1], lookahead = barmerge.lookahead_on)
+// higher timeframes (completed bars only)
+rsi1h  = request.security(syminfo.tickerid, "60",  ta.rsi(close, 14)[1], lookahead = barmerge.lookahead_on)
+up4h   = request.security(syminfo.tickerid, "240", (close > ta.ema(close, 50) ? 1.0 : 0.0)[1], lookahead = barmerge.lookahead_on)
+dUp50  = request.security(syminfo.tickerid, "D",   (close > ta.sma(close, 50) ? 1.0 : 0.0)[1], lookahead = barmerge.lookahead_on)
+dUp100 = request.security(syminfo.tickerid, "D",   (close > ta.sma(close, 100) ? 1.0 : 0.0)[1], lookahead = barmerge.lookahead_on)
 clip(x) => math.max(-1.0, math.min(1.0, x))
 bias     = (3 * (na(ryChg) ? 0.0 : clip(-ryChg / 10)) + 2 * (na(dxyChg) ? 0.0 : clip(-dxyChg))) / 5
 stressed = useGvz and not na(gvzPct) and gvzPct >= 90
@@ -88,7 +119,7 @@ sBars   += 1
 lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
 
 // ── VWAP setups ─────────────────────────────────────────────────────────
-spike     = useVwap and rvol >= rvolSpike and not na(vIntra) and vIntra >= minVIntra
+spike     = useVwap and qSetups != "rsi" and rvol >= rvolSpike and not na(vIntra) and vIntra >= vwapV
 revLong   = useRev  and spike and low  < loB and close > loB and close > open
 revShort  = useRev  and spike and high > upB and close < upB and close < open
 contLong  = useCont and spike and close > upB and close[1] <= upB[1] and close > open
@@ -118,11 +149,21 @@ if not na(bZone) and (bar_index - bBar > retestMax or close < bZoneLo)
     bZone := na
 if not na(sZone) and (bar_index - sBar > retestMax or close > sZoneHi)
     sZone := na
-rsiVolOk = rsiMinV <= 0 or (not na(vIntra) and vIntra >= rsiMinV)
+rsiVolOk = qSetups != "vwap" and (rsiV <= 0 or (not na(vIntra) and vIntra >= rsiV))
 rsiLong  = useRsi and not na(bZone) and bar_index - bBar >= 2 and low <= bZone and close > bZone and close > open
            and rsi > rsiMa and (not rsiMom or rsi > 50) and (not rsiVwapSide or close > vw) and rsiVolOk
 rsiShort = useRsi and not na(sZone) and bar_index - sBar >= 2 and high >= sZone and close < sZone and close < open
            and rsi < rsiMa and (not rsiMom or rsi < 50) and (not rsiVwapSide or close < vw) and rsiVolOk
+
+// ── OB/OS + higher-timeframe permission ────────────────────────────────
+isUp(x) => na(x) or x == 1.0
+isDn(x) => na(x) or x == 0.0
+rsiLo8 = ta.lowest(rsi, 8)
+rsiHi8 = ta.highest(rsi, 8)
+obosL = qObos == "guard" ? not (rsi1h > 70) : qObos == "extreme" ? rsiLo8 < 30 : qObos == "pullback" ? rsi1h < 50 : true
+obosS = qObos == "guard" ? not (rsi1h < 30) : qObos == "extreme" ? rsiHi8 > 70 : qObos == "pullback" ? rsi1h > 50 : true
+htfL  = qHtf == "d50" ? isUp(dUp50) : qHtf == "d100" ? isUp(dUp100) : qHtf == "4h" ? isUp(up4h) : qHtf == "4h+d100" ? isUp(up4h) and isUp(dUp100) : true
+htfS  = qHtf == "d50" ? isDn(dUp50) : qHtf == "d100" ? isDn(dUp100) : qHtf == "4h" ? isDn(up4h) : qHtf == "4h+d100" ? isDn(up4h) and isDn(dUp100) : true
 
 // ── Entries ─────────────────────────────────────────────────────────────
 inWindow = window == "Full" or (window == "Train (before split)" ? time < splitTime : time >= splitTime)
@@ -142,8 +183,8 @@ if strategy.position_size == 0 and inWindow and not stressed
     int d = 0
     float sl = na
     string tag = ""
-    longOk  = not useMacro or bias >= minAlign
-    shortOk = not useMacro or -bias >= minAlign
+    longOk  = (not useMacro or bias >= minAlign) and obosL and htfL
+    shortOk = (not useMacro or -bias >= minAlign) and obosS and htfS
     if longOk and (revLong or contLong or rsiLong)
         d := 1
         tag := revLong ? "REV L" : contLong ? "CONT L" : "RSI L"
@@ -162,7 +203,7 @@ if strategy.position_size == 0 and inWindow and not stressed
         if (not needLevel or dAtr <= lvlMaxAtr) and qty >= 1
             riskUsd := risk * qty, eP := close, sP := sl, curStop := sl, eBar := bar_index, maxR := 0.0
             csSeen := false, duSeen := false, dryCnt := 0
-            tP := d == 1 ? close + risk * targetR : close - risk * targetR
+            tP := d == 1 ? close + risk * tgtR : close - risk * tgtR
             id = tag + "|" + sess + "|v" + str.tostring(vIntra, "#.#") + "|b" + str.tostring(vBase, "#.#")
                  + "|L" + lvlType(lvl) + "|d" + str.tostring(dAtr, "#.##")
             strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty = qty)

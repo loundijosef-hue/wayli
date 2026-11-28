@@ -1,0 +1,212 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────
+//  Monte Christo — LIVE signals v3  →  straight to Telegram (no server)
+//  Rules = "Monte Christo Backtest" v3 (see BACKTESTS.md):
+//    • VWAP ±2σ reversal / continuation, entry volume ≥ 2.5× session average
+//    • RSI × RSI-MA cross marks a zone → retest entry, volume ≥ 1.2× session
+//    • macro filter (US real yields + DXY), skip when GVZ is in its top 10%
+//    • 3R target, no break-even. Bank/psych level ≤ 0.5 ATR → grade +1
+//  Alert setup: Condition = this script → "Any alert() function call"
+//               Webhook URL = https://api.telegram.org/bot<YOUR_BOT_TOKEN>/sendMessage
+// ─────────────────────────────────────────────────────────────────────────
+indicator("Monte Christo — Gold Signals v3", overlay = true, max_labels_count = 200, max_lines_count = 50)
+
+grpT = "Telegram"
+chatId    = input.string("", "Telegram chat id", group = grpT)
+
+grpA = "Accounts ($ risk per trade — update when the bot tells you)"
+a1n = input.string("FP-100K", "Account 1", inline = "a1", group = grpA)
+a1r = input.float(500, "$", inline = "a1", group = grpA)
+a1g = input.bool(true, "grade ≥ A only", inline = "a1", group = grpA)
+a2n = input.string("FP-50K", "Account 2", inline = "a2", group = grpA)
+a2r = input.float(250, "$", inline = "a2", group = grpA)
+a2g = input.bool(true, "grade ≥ A only", inline = "a2", group = grpA)
+a3n = input.string("FP-25K", "Account 3", inline = "a3", group = grpA)
+a3r = input.float(250, "$", inline = "a3", group = grpA)
+a3g = input.bool(false, "grade ≥ A only", inline = "a3", group = grpA)
+a4n = input.string("FP-10K", "Account 4", inline = "a4", group = grpA)
+a4r = input.float(150, "$", inline = "a4", group = grpA)
+a4g = input.bool(false, "grade ≥ A only", inline = "a4", group = grpA)
+
+grpS = "Strategy"
+bandMult  = input.float(2.0,  "VWAP band (σ)", step = 0.25, group = grpS)
+minVIntra = input.float(2.5,  "VWAP setups: min volume vs session (×)", step = 0.1, group = grpS)
+rsiMinV   = input.float(1.2,  "RSI retest: min volume vs session (×)", step = 0.1, group = grpS)
+retestMax = input.int(20,     "RSI retest within (bars)", group = grpS)
+slBufAtr  = input.float(0.25, "SL buffer × ATR", step = 0.05, group = grpS)
+targetR   = input.float(3.0,  "Target (R)", step = 0.25, group = grpS)
+tsBars    = input.int(24,     "Time stop (bars without 0.5R)", group = grpS)
+useMacro  = input.bool(true,  "Macro filter", group = grpS)
+skipGvz   = input.bool(true,  "Skip when GVZ in top 10% of year", group = grpS)
+lvlStep   = input.float(25.0, "Bank level step ($)", group = grpS)
+
+// ── Data ────────────────────────────────────────────────────────────────
+[vw, upB, loB] = ta.vwap(hlc3, timeframe.change("D"), bandMult)
+rvol = volume / ta.sma(volume, 20)
+atr  = ta.atr(14)
+h    = hour(time, "UTC")
+sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
+
+ryChg  = request.security("FRED:DFII10", "D", (close - close[5])[1], lookahead = barmerge.lookahead_on) * 100
+dxyChg = request.security("TVC:DXY", "D", (close / close[5] - 1)[1], lookahead = barmerge.lookahead_on) * 100
+gvzPct = request.security("CBOE:GVZ", "D", ta.percentrank(close, 252)[1], lookahead = barmerge.lookahead_on)
+clip(x) => math.max(-1.0, math.min(1.0, x))
+bias     = (3 * (na(ryChg) ? 0.0 : clip(-ryChg / 10)) + 2 * (na(dxyChg) ? 0.0 : clip(-dxyChg))) / 5
+stressed = skipGvz and not na(gvzPct) and gvzPct >= 90
+
+var float sVolSum = 0.0
+var int   sBars   = 0
+if sess != sess[1] and sBars > 0
+    sVolSum := 0.0
+    sBars := 0
+vIntra = sBars > 0 ? volume / (sVolSum / sBars) : na
+sVolSum += volume
+sBars   += 1
+
+lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
+
+// ── Setups ──────────────────────────────────────────────────────────────
+spike     = rvol >= 2.0 and not na(vIntra) and vIntra >= minVIntra
+revLong   = spike and low  < loB and close > loB and close > open
+revShort  = spike and high > upB and close < upB and close < open
+contLong  = spike and close > upB and close[1] <= upB[1] and close > open
+contShort = spike and close < loB and close[1] >= loB[1] and close < open
+
+rsi   = ta.rsi(close, 14)
+rsiMa = ta.sma(rsi, 14)
+xUp   = ta.crossover(rsi, rsiMa)
+xDn   = ta.crossunder(rsi, rsiMa)
+var float bZone = na
+var float bZoneLo = na
+var int   bBar = na
+var float sZone = na
+var float sZoneHi = na
+var int   sBar = na
+if xUp
+    bZone := close, bZoneLo := low, bBar := bar_index
+if xDn
+    sZone := close, sZoneHi := high, sBar := bar_index
+if not na(bZone) and (bar_index - bBar > retestMax or close < bZoneLo)
+    bZone := na
+if not na(sZone) and (bar_index - sBar > retestMax or close > sZoneHi)
+    sZone := na
+rsiVolOk = not na(vIntra) and vIntra >= rsiMinV
+rsiLong  = not na(bZone) and bar_index - bBar >= 2 and low <= bZone and close > bZone and close > open and rsi > rsiMa and rsi > 50 and rsiVolOk
+rsiShort = not na(sZone) and bar_index - sBar >= 2 and high >= sZone and close < sZone and close < open and rsi < rsiMa and rsi < 50 and rsiVolOk
+
+plot(vw,  "VWAP", color.orange, 2)
+plot(upB, "Upper σ", color.new(color.red, 40))
+plot(loB, "Lower σ", color.new(color.green, 40))
+plot(bZone, "RSI bull zone", color.lime, 2, plot.style_linebr)
+plot(sZone, "RSI bear zone", color.fuchsia, 2, plot.style_linebr)
+
+// ── Message helpers ─────────────────────────────────────────────────────
+NL = "\\n"
+p2(x) => str.tostring(x, "#.00")
+usd(x) => "$" + str.tostring(math.round(x), "#,###")
+lots(riskUsd, stop) => math.floor(riskUsd / (stop * 100) / 0.01) * 0.01
+send(txt) =>
+    alert('{"chat_id":"' + chatId + '","parse_mode":"HTML","disable_web_page_preview":true,"text":"' + txt + '"}',
+          alert.freq_once_per_bar_close)
+
+ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d) =>
+    string out = ""
+    gradeOk = not onlyA or grade != "BBB"
+    rUsd = grade == "BBB" ? riskUsd * 0.5 : riskUsd
+    l = lots(rUsd, stop)
+    if not gradeOk
+        out := NL + "▫️ " + name + ": skip (takes grade A+ only)"
+    else if l < 0.01
+        out := NL + "▫️ " + name + ": skip (stop too wide)"
+    else
+        out := NL + NL + "<b>" + name + " — " + str.tostring(l, "0.00") + " lots</b>"
+             + NL + "   SL <code>" + p2(sl) + "</code> (" + (d == 1 ? "-" : "+") + p2(stop) + ") → -" + usd(l * stop * 100)
+             + NL + "   TP <code>" + p2(tp) + "</code> (" + (d == 1 ? "+" : "-") + p2(stop * targetR) + ") → +" + usd(l * stop * targetR * 100)
+    out
+
+// ── Live position (for TP / SL / time-stop messages) ────────────────────
+var int    pDir = 0
+var float  pEntry = na
+var float  pSL = na
+var float  pTP = na
+var int    pBar = na
+var bool   tsSent = false
+var string pName = ""
+
+if barstate.isconfirmed
+    if pDir != 0
+        r = math.abs(pEntry - pSL)
+        moveR = pDir == 1 ? (high - pEntry) / r : (pEntry - low) / r
+        if (pDir == 1 and low <= pSL) or (pDir == -1 and high >= pSL)
+            send("❌ <b>SL hit</b> — " + pName + NL + "Next: /balance with your new balances.")
+            pDir := 0
+        else if (pDir == 1 and high >= pTP) or (pDir == -1 and low <= pTP)
+            send("✅ <b>TP hit +" + str.tostring(targetR) + "R</b> — " + pName + NL + "Next: /balance with your new balances.")
+            pDir := 0
+        else if not tsSent and bar_index - pBar >= tsBars and moveR < 0.5
+            send("⏱ <b>Time stop</b> — " + pName + NL + "Not even +0.5R after " + str.tostring(tsBars) + " bars: close it manually.")
+            tsSent := true
+
+    if pDir == 0 and not stressed
+        longOk  = not useMacro or bias >= -0.15
+        shortOk = not useMacro or -bias >= -0.15
+        int d = 0
+        string setup = ""
+        float sl = na
+        if longOk and (revLong or contLong or rsiLong)
+            d := 1
+            setup := revLong ? "VWAP reversal" : contLong ? "VWAP continuation" : "RSI retest"
+            sl := revLong ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+            if rsiLong and not revLong and not contLong
+                bZone := na
+        else if shortOk and (revShort or contShort or rsiShort)
+            d := -1
+            setup := revShort ? "VWAP reversal" : contShort ? "VWAP continuation" : "RSI retest"
+            sl := revShort ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+            if rsiShort and not revShort and not contShort
+                sZone := na
+        if d != 0
+            sl := d == 1 ? math.min(sl, close - atr * 0.3) : math.max(sl, close + atr * 0.3)
+            stop = math.abs(close - sl)
+            tp   = d == 1 ? close + stop * targetR : close - stop * targetR
+            ref0 = setup == "VWAP continuation" ? close : (d == 1 ? low : high)
+            lvl  = math.round(ref0 / lvlStep) * lvlStep
+            dAtr = math.abs(ref0 - lvl) / atr
+            align = bias * d
+            gi = align >= 0.5 ? 3 : align >= 0.3 ? 2 : align >= 0.1 ? 1 : 0
+            gi := math.min(3, gi + (dAtr <= 0.5 ? 1 : 0))
+            grade = gi == 3 ? "AAA" : gi == 2 ? "AA" : gi == 1 ? "A" : "BBB"
+            icon = gi >= 2 ? "🟢" : gi == 1 ? "🟡" : "🟠"
+            name = (d == 1 ? "BUY" : "SELL") + " " + p2(close) + " (" + setup + ")"
+            msg = icon + " <b>GOLD SIGNAL — Grade " + grade + "</b>" + NL
+                 + "<b>" + (d == 1 ? "🟩 BUY" : "🟥 SELL") + " XAUUSD</b> @ market ≈ <b>" + p2(close) + "</b>" + NL
+                 + "Setup: " + setup + " · " + sess + NL + NL + "🎫 <b>ORDERS</b>"
+                 + ticket(a1n, a1r, a1g, grade, stop, sl, tp, d)
+                 + ticket(a2n, a2r, a2g, grade, stop, sl, tp, d)
+                 + ticket(a3n, a3r, a3g, grade, stop, sl, tp, d)
+                 + ticket(a4n, a4r, a4g, grade, stop, sl, tp, d)
+                 + NL + NL + "<i>If your fill differs, keep the distances: SL " + (d == 1 ? "-" : "+") + p2(stop)
+                 + " · TP " + (d == 1 ? "+" : "-") + p2(stop * targetR) + " (1:" + str.tostring(targetR) + "). No break-even.</i>"
+                 + NL + NL + "<b>Context</b>" + NL
+                 + "Volume " + str.tostring(vIntra, "0.0") + "x the " + sess + " session average" + NL
+                 + "Nearest level " + str.tostring(lvl, "#") + " ($" + lvlType(lvl) + "), " + str.tostring(dAtr, "0.00") + " ATR away" + (dAtr <= 0.5 ? " → +1 grade" : "") + NL
+                 + "Macro bias " + str.tostring(bias, "+0.00;-0.00") + " (real yields " + str.tostring(ryChg, "+0;-0") + "bp, DXY " + str.tostring(dxyChg, "+0.00;-0.00") + "% over 5d)"
+            send(msg)
+            pDir := d, pEntry := close, pSL := sl, pTP := tp, pBar := bar_index, tsSent := false, pName := name
+            label.new(bar_index, d == 1 ? low : high, (d == 1 ? "BUY " : "SELL ") + grade + "\n" + setup,
+                      style = d == 1 ? label.style_label_up : label.style_label_down,
+                      color = d == 1 ? color.green : color.red, textcolor = color.white, size = size.small)
+
+if barstate.islast
+    base = math.floor(close / lvlStep) * lvlStep
+    for i = -4 to 5
+        p = base + i * lvlStep
+        t = lvlType(p)
+        line.new(bar_index - 200, p, bar_index + 20, p,
+                 color = t == "100" ? color.blue : t == "50" ? color.new(color.blue, 40) : color.new(color.gray, 60),
+                 width = t == "100" ? 2 : 1, style = t == "25" ? line.style_dotted : line.style_solid)
+// status: is today blocked by GVZ stress?
+var table tb = table.new(position.top_right, 1, 1)
+if barstate.islast
+    table.cell(tb, 0, 0, stressed ? "GVZ stress: signals paused" : "Signals active · bias " + str.tostring(bias, "+0.00;-0.00"),
+               bgcolor = stressed ? color.new(color.red, 70) : color.new(color.green, 70), text_size = size.small)
