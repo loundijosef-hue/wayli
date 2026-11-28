@@ -190,3 +190,8 @@ Dukascopy, 2025 / 2026 (R, PF, max DD in R, worst run of full losses):
 | BE at 1R when any risk flag (vol/against 4h/NY/Fri) | 122 / 131 | 22 / 24 | 1.23 / 1.44 | +14.8 / +27.9 | 7.4 / 10.0 | 4 / 7 |
 | BE at 1R on every trade | 124 / 138 | 20 / 20 | 1.21 / 1.31 | +12.7 / +17.9 | 7.7 / 8.5 | 4 / 7 |
 Always-follow-4h: +24.6 / +24.5. Targeted BE ≈ v4.1 in 2025, better in 2026; skipping risky trades (B) is better in both years. BE on every trade still hurts.
+
+## v4.2 = v4.1 + break-even at +1R on risky trades (ATR >1.2× 20-day median, or Friday) — live 2026-11-28
+Dukascopy: 2025 117 trades, +17.0R (v4.1 +18.0) · 2026 119 trades, +44.0R (v4.1 +32.9). 48% of trades are flagged risky.
+Typical sizes (1 pip = $0.10): SL median 111 pips (25–75%: 73–175), TP median 342 pips (203–529); R:R 1:3 on 58% of trades, 1:2–1:5 at a volume-profile level otherwise.
+TradingView Jun–Nov 2026 (v4.1 → v4.2): OANDA +17.4 → +18.7% (DD 4.1 → 3.6%) · Pepperstone +9.0 → +8.5% (DD 4.4 → 4.0%) · IC +8.8 → +7.0% (DD 4.6 → 4.2%) · Capital.com +12.0 → +11.9% · FXCM +14.1 → +17.2% (DD 3.6 → 3.2%).

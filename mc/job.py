@@ -177,7 +177,7 @@ def run():
             days = (datetime.fromisoformat(str(exp)).date() - now.date()).days
             if days in (5, 2, 0) and now.hour >= 8 and once(state, f"tvexp{exp}{days}"):
                 telegram.send(f"⏰ <b>TradingView alert expires {'TODAY' if days == 0 else f'in {days} days'}</b> ({exp})\n"
-                              "TradingView → Alerts → Monte Christo — Gold Signals v4.1 → ⋯ → Restart / edit expiration.\n"
+                              "TradingView → Alerts → Monte Christo — Gold Signals v4.2 → ⋯ → Restart / edit expiration.\n"
                               "Without it, no trade signals reach Telegram.")
     except Exception:
         traceback.print_exc()
