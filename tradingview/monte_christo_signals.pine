@@ -68,7 +68,7 @@ maxTotal   = input.float(1000, "Max total risk per signal, all accounts ($)", gr
 maxSpread  = input.float(5,    "Skip if your MT5 spread is above (pips)", group = grpX)
 killDD     = input.float(25,   "STOP rule: signal drawdown reaches (R)", group = grpX)
 killPF     = input.float(0.6,  "STOP rule: or profit factor of last 40 signals below", step = 0.05, group = grpX)
-fwdStart   = input.time(timestamp("2026-12-01T00:00:00Z"), "Forward test starts", group = grpX)
+fwdStart   = input.time(timestamp("01 Dec 2026 00:00 +0000"), "Forward test starts", group = grpX)
 fwdN       = input.int(30,     "Forward test: first N signals at half size", group = grpX)
 openMsgs   = input.bool(true,  "London / New York open messages", group = grpX)
 drawBars   = input.int(24,     "Draw trade boxes for (bars)", group = grpX)

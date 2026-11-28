@@ -227,3 +227,18 @@ max hold 2h, no Asia trading. Asia range 19:00–00:00 NY; kill zones London 02�
   too few trades and 2 of 720 = consistent with luck.
 - Daily-trend filter helps every family (off −16/−12/−6 → d50 −6/+1/−2) but not enough.
 Also: v4.2's profitable "Asia" trades are 23:00–02:00 UTC (2026: +37R of +44R), i.e. around the Tokyo open.
+
+## v4.3 — London/New York only + Asian range (live 2026-11-28)
+Asian session (21:00–07:00 UTC) = no entries; its high/low drawn and used for a new "Asian-range sweep" setup
+(sweep of the Asian high/low, rejected, volume ≥ 1.0× session) — always grade BBB (half size, 25K/10K only).
+Dukascopy, seasonal picks, swing exits as v4.2:
+| | 2024* | 2025 | 2026 |
+|---|---|---|---|
+| London/NY only, $0.50 cost | +4.6R (110) | +11.2R (66) | +4.6R (50) |
+| + Asian sweep (v4.3), $0.50 | −10.3R (154) | +12.2R (113) | +16.3R (99) |
+| Asian sweep trades alone | −11.7R (49) | +5.6R (50) | +12.4R (56) |
+*2024 uses the fixed a-priori settings (no seasonal table for 2024).
+Asian levels as TP targets: no gain (not used).
+Monte Carlo (212 trades, 100-trade paths): median max DD 12.6R, p95 24.9R; median worst losing streak 11, p95 19;
+PF of 40 trades p5 0.60 → STOP rule = 25R signal drawdown or PF(40) < 0.60.
+TradingView OANDA Jun 1–Nov 27 2026 (MC Backtest v4.3, $0.50 round trip): +12.85%, PF 1.79, 61 trades, win 33%, DD 2.93%.
