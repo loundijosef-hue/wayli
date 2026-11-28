@@ -1,0 +1,44 @@
+Q1:
+  obos: guard
+  htf: d100
+  setups: all
+  vwap_volume: 2.0
+  rsi_volume: 1.0
+  target_r: 3.0
+  calibrated_on: 2025Q1
+  calib_trades: 33
+  calib_R: 19.7
+  label: OB/OS guard · HTF d100 · all · vol 2.0/1.0 · 3R
+Q2:
+  obos: 'off'
+  htf: 'off'
+  setups: all
+  vwap_volume: 3.0
+  rsi_volume: 1.5
+  target_r: 3.0
+  calibrated_on: 2025Q2
+  calib_trades: 10
+  calib_R: 1.7
+  label: OB/OS off · HTF off · all · vol 3.0/1.5 · 3R
+Q3:
+  obos: guard
+  htf: 'off'
+  setups: rsi
+  vwap_volume: 2.5
+  rsi_volume: 1.2
+  target_r: 3.0
+  calibrated_on: 2025Q3
+  calib_trades: 44
+  calib_R: 14.9
+  label: OB/OS guard · HTF off · rsi · vol 2.5/1.2 · 3R
+Q4:
+  obos: 'off'
+  htf: 4h+d100
+  setups: all
+  vwap_volume: 2.5
+  rsi_volume: 1.2
+  target_r: 3.0
+  calibrated_on: 2025Q4
+  calib_trades: 18
+  calib_R: 13.6
+  label: OB/OS off · HTF 4h+d100 · all · vol 2.5/1.2 · 3R

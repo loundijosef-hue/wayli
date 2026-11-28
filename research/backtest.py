@@ -128,6 +128,7 @@ class P:
     useVwap: bool = True
     trend: int = 0              # 0 off; N = only trade in direction of prev-day close vs N-day SMA
     rsiOnlyTrend: bool = False  # trend filter only for RSI retests
+    allow: str = ''             # column prefix with per-bar allowL/allowS masks (OB/OS + higher-TF filters)
 
 
 def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
@@ -140,6 +141,8 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
     t = b.index
     n = len(b)
     tr_up = b[f'trendUp{p.trend}'].values if p.trend else None
+    aL = b[p.allow + 'L'].values if p.allow else None
+    aS = b[p.allow + 'S'].values if p.allow else None
     eq = p.capital
     trades = []
     pos = 0
@@ -208,6 +211,8 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
         if not p.useVwap: revL = revS = contL = contS = False
         longOk = not p.useMacro or bias[i] >= p.minAlign
         shortOk = not p.useMacro or -bias[i] >= p.minAlign
+        if p.allow:
+            longOk = longOk and bool(aL[i]); shortOk = shortOk and bool(aS[i])
         if p.trend and not np.isnan(tr_up[i]):
             if p.rsiOnlyTrend:
                 rsiL = rsiL and tr_up[i] == 1; rsiS = rsiS and tr_up[i] == 0

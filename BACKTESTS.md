@@ -129,3 +129,23 @@ live v3 0.96 / 0.91 / 1.96 · trend100 1.15 / 1.16 / 1.17 · trend50 1.05 / 1.23
 Nothing is robustly strong; a daily-trend filter (prev close vs 100-day SMA) is the only thing positive in all three windows, but PF ~1.15 is thin.
 
 **Verdict:** v3's Jun–Nov 2026 results are mostly regime + fitting, not a durable edge.
+
+## Seasonal calibration: quarter Q of year Y uses the best settings from quarter Q of year Y-1 (2026-11-28)
+Dukascopy 15m, $0.30 cost, macro + GVZ filters always on. Menu of 360 settings: OB/OS filter (off / guard 1h RSI 70-30 / extreme 15m RSI<30 or >70 in last 2h / pullback 1h RSI vs 50) × higher-TF trend (off / daily 50 / daily 100 / 4h EMA50 / 4h+daily100) × setups (all / VWAP / RSI) × volume (2.0/1.0, 2.5/1.2, 3.0/1.5) × target (2R/3R).
+
+| Quarter | v3 (live) | Seasonal pick | Picked on |
+|---|---|---|---|
+| 2025Q1 | −4.4R | +8.9R (13) | 2024Q1 |
+| 2025Q2 | −3.5R | −3.2R (6) | 2024Q2 |
+| 2025Q3 | −1.9R | −1.1R (25) | 2024Q3 |
+| 2025Q4 | −5.9R | +8.7R (11) | 2024Q4 |
+| 2026Q1 | −1.3R | −2.1R (6) | 2025Q1 |
+| 2026Q2 | +5.5R | +12.7R (23) | 2025Q2 |
+| 2026Q3 | +8.9R* | +9.5R (15) | 2025Q3 |
+| 2026Q4 | +16.7R* | +9.9R (6) | 2025Q4 |
+*v3 was tuned on Jun–Nov 2026.
+
+Totals: seasonal 2025 +13.3R / 2026 +30.0R (+43R on 105 trades, ≈ +0.4R/trade after costs) — better than 98% of random setting picks. Trailing-12-month calibration failed (−12R / −5R).
+Average effect across all 360 settings (total R 2024–26): HTF filter off +4.8 vs daily-100 +17.5 / daily-50 +16.1 / 4h+d100 +15.8; OB/OS off +22.6, guard +18.0, extreme +7.7, pullback +2.6 (OB/OS as an entry trigger hurts; as a guard it's neutral); 3R +15.3 vs 2R +10.1.
+Few settings repeat across years in Q1/Q2 (2 of 360 positive in both 2025 and 2026) vs Q3 (36) and Q4 (74).
+Tables: config/quarter_params_2026.yaml (used for 2026 test), config/quarter_params_2027.yaml (Q4 provisional — rerun in January).
