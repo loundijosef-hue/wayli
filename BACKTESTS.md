@@ -149,3 +149,13 @@ Totals: seasonal 2025 +13.3R / 2026 +30.0R (+43R on 105 trades, ≈ +0.4R/trade 
 Average effect across all 360 settings (total R 2024–26): HTF filter off +4.8 vs daily-100 +17.5 / daily-50 +16.1 / 4h+d100 +15.8; OB/OS off +22.6, guard +18.0, extreme +7.7, pullback +2.6 (OB/OS as an entry trigger hurts; as a guard it's neutral); 3R +15.3 vs 2R +10.1.
 Few settings repeat across years in Q1/Q2 (2 of 360 positive in both 2025 and 2026) vs Q3 (36) and Q4 (74).
 Tables: config/quarter_params_2026.yaml (used for 2026 test), config/quarter_params_2027.yaml (Q4 provisional — rerun in January).
+
+## v4 in TradingView (seasonal settings, Jun 1 – Nov 27 2026 — settings were chosen on 2025, so this is out of sample)
+| Broker | Trades | Win % | PF | Return | Max DD |
+|---|---|---|---|---|---|
+| OANDA | 54 | 35% | 1.78 | +12.0% | 4.1% |
+| Pepperstone | 31 | 42% | 2.20 | +10.0% | 4.4% |
+| IC Markets | 43 | 40% | 1.80 | +9.8% | 3.3% |
+| Capital.com | 41 | 41% | 2.21 | +13.2% | 3.3% |
+| FXCM (FX:) | 52 | 37% | 1.75 | +11.3% | 3.6% |
+(v3's +23% on OANDA over the same months was in-sample.)
