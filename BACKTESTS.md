@@ -62,3 +62,27 @@ New setup from the user's "RSI Alerts" idea. RSI(14) crosses its 14-SMA, the cro
 80/20 (BE off): Train 72 trades, PF 1.46, +9.6%, DD 4.2%. Test 21 trades, PF 3.93, +11.8%, 57% wins. This is the first test window with 20 or more trades.
 **Decision:** no break-even. Run the RSI retest with volume ≥ 1.2× alongside the VWAP setups (volume ≥ 2.5×), with a 3R target.
 **Caveat:** the 4.85% drawdown is about half of a 10% max loss. On the 100K and 50K accounts, risk 0.25–0.35% per trade instead of 0.5%.
+
+## 5-minute test (2026-11-28)
+
+TradingView Essential only loads 5m history back to **Oct 5, 2026** (~8 weeks), so 5m can't be tested on the Jun–Nov window.
+
+| Variant (5m, Oct 5 – Nov 27) | Trades | Win % | PF | Return | Max DD |
+|---|---|---|---|---|---|
+| Same settings as 15m | 81 | 23% | 0.91 | −2.2% | 16.3% |
+| + time stop 72 bars / retest 60 bars (same clock time) | 75 | 27% | 0.96 | −1.1% | 16.3% |
+| Volume 3.0× / RSI 1.5× | 56 | 30% | 1.30 | +5.5% | 10.1% |
+| Volume 3.5× / RSI 2.0× | 36 | 28% | 1.17 | +2.0% | 8.9% |
+| Target 2R | 86 | 34% | 0.93 | −1.8% | 14.0% |
+| Target 4R | 77 | 25% | 1.18 | +4.7% | 15.8% |
+| **Volume 3.0× / RSI 1.5× + SL buffer 0.75 ATR** | 46 | 37% | **1.78** | +10.6% | 5.5% |
+| …SL buffer 0.6 / 1.0 (plateau check) | 49 / 44 | 35 / 36% | 1.57 / 1.72 | +8.9 / +9.5% | 4.3 / 5.4% |
+
+Tuned 5m, train (Oct 5–Nov 16): 38 trades, PF 1.38, +4.7%. Test (Nov 16–27): 8 trades, PF 5.3 (too few to trust).
+
+Same period as the 15m test window (Oct 24 – Nov 27):
+- 15m v3 (unchanged): 21 trades, PF **3.93**, +11.8%, DD 2.25%
+- 5m tuned: 30 trades, PF 2.12, +9.0%, DD 3.5%
+- 5m with 15m settings: 50 trades, PF 1.33, +4.8%, DD 8.6%
+
+**Verdict:** keep 15m live. 5m only works after tightening volume and widening the stop (i.e. making it act like 15m), the tuning used the same 8 weeks it's scored on, and on 5m the spread is a much bigger share of the stop. Revisit 5m once more history accumulates.
