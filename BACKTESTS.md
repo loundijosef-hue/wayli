@@ -86,3 +86,19 @@ Same period as the 15m test window (Oct 24 – Nov 27):
 - 5m with 15m settings: 50 trades, PF 1.33, +4.8%, DD 8.6%
 
 **Verdict:** keep 15m live. 5m only works after tightening volume and widening the stop (i.e. making it act like 15m), the tuning used the same 8 weeks it's scored on, and on 5m the spread is a much bigger share of the stop. Revisit 5m once more history accumulates.
+
+## Other brokers' feeds — same rules, nothing retuned (2026-11-28)
+
+15m, Jun 1 – Nov 27 2026. "Test" = after the Oct 24 split (data the rules were never tuned on).
+
+| Feed | Full: trades / PF / return / DD | Test: trades / PF / return |
+|---|---|---|
+| OANDA (tuned on) | 93 / 1.90 / +23.0% / 4.9% | 21 / 3.93 / +11.8% |
+| Pepperstone | 45 / 1.96 / +12.0% / 3.6% | 11 / 2.26 / +3.7% |
+| IC Markets | 65 / 1.92 / +17.6% / 3.6% | 13 / 4.64 / +8.5% |
+| Capital.com | 72 / 2.13 / +22.1% / 4.1% | 18 / 4.27 / +11.2% |
+| FXCM (FX:) | 83 / 1.87 / +20.0% / 5.4% | 16 / 5.56 / +11.3% |
+| COMEX GC1! futures (real exchange volume) | 84 / 1.03 / +0.9% / 6.4% | 16 / 2.23 / +5.3% |
+| FOREX.com, FXCM:, Saxo | no trades (feed has no volume) | — |
+
+Verdict: not OANDA-specific — every CFD feed with tick volume is profitable with PF ≈ 1.9–2.1. On futures (real volume, different prices/rolls) it only breaks even over the full period, so the volume rule is calibrated to CFD tick volume — which is what FundingPips/MT5 uses.
