@@ -1,0 +1,44 @@
+{
+ "CB Consumer Confidence": [
+  {
+   "date": "2026-11-24T15:00:00+00:00",
+   "forecast": "92.4",
+   "previous": "91.7"
+  }
+ ],
+ "Core PCE Price Index m/m": [
+  {
+   "date": "2026-11-25T13:30:00+00:00",
+   "forecast": "0.3%",
+   "previous": "0.3%"
+  }
+ ],
+ "Flash Manufacturing PMI": [
+  {
+   "date": "2026-11-23T14:45:00+00:00",
+   "forecast": "54.5",
+   "previous": "56.0"
+  }
+ ],
+ "Flash Services PMI": [
+  {
+   "date": "2026-11-23T14:45:00+00:00",
+   "forecast": "55.6",
+   "previous": "57.9"
+  }
+ ],
+ "Prelim GDP Price Index q/q": [
+  {
+   "date": "2026-11-25T13:30:00+00:00",
+   "forecast": "2.3%",
+   "previous": "2.3%"
+  }
+ ],
+ "Prelim GDP q/q": [
+  {
+   "date": "2026-11-25T13:30:00+00:00",
+   "forecast": "3.5%",
+   "previous": "3.4%"
+  }
+ ]
+}
