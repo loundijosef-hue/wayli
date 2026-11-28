@@ -159,3 +159,20 @@ Tables: config/quarter_params_2026.yaml (used for 2026 test), config/quarter_par
 | Capital.com | 41 | 41% | 2.21 | +13.2% | 3.3% |
 | FXCM (FX:) | 52 | 37% | 1.75 | +11.3% | 3.6% |
 (v3's +23% on OANDA over the same months was in-sample.)
+
+## Session volume profile (v4.1) — 2026-11-28
+Profiles per session (Asia/London/NY) from 1-minute data: POC, 70% value area, naked POCs. Tested on top of v4 (each quarter's seasonal settings). Variant chosen on 2025, judged blind on 2026 (Dukascopy, $0.30 cost, R):
+
+| Variant | 2025 trades / PF / R | 2026 trades / PF / R |
+|---|---|---|
+| v4 (no profile) | 55 / 1.37 / +13.4 | 50 / 1.92 / +30.0 |
+| **+ value-area rejection (vol ≥1.5×) + TP at profile level (2–5R)** — picked on 2025 | 103 / 1.25 / +18.0 | 114 / 1.43 / +32.9 |
+| + value-area rejection only | 104 / 1.20 / +14.1 | 106 / 1.59 / +40.9 |
+| + all value-area setups (rejection + acceptance) | 159 / 0.96 / −5.1 | 144 / 1.58 / +54.4 |
+| require a profile level ≤0.5 ATR | 30 / 1.27 / +5.4 | 41 / 1.09 / +2.6 |
+| TP at profile level only | 54 / 1.30 / +10.6 | 56 / 1.81 / +29.8 |
+Value-area acceptance (breakout) lost −0.27R/trade in 2025 → dropped. Profile levels as a filter cut good trades → dropped. Note: the rejection-only variants were added after seeing the setup breakdown.
+Max DD (R): v4 8.8 / 11.3, v4.1 8.6 / 9.9. Worst losing streak: v4 7 / 6, v4.1 9 / 9.
+
+TradingView, Jun 1 – Nov 27 2026 (v4 → v4.1): OANDA +12.0% → +17.4% (PF 1.78 → 1.95, 54 → 65 trades) · Pepperstone +10.0 → +9.0% · IC Markets +9.8 → +8.8% · Capital.com +13.2 → +12.0% · FXCM +11.3 → +14.1%. Same max DD.
+Verdict: about twice as many trades for roughly the same total edge (lower PF per trade). Marginal improvement, not a breakthrough.
