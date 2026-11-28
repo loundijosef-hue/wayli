@@ -176,3 +176,17 @@ Max DD (R): v4 8.8 / 11.3, v4.1 8.6 / 9.9. Worst losing streak: v4 7 / 6, v4.1 9
 
 TradingView, Jun 1 – Nov 27 2026 (v4 → v4.1): OANDA +12.0% → +17.4% (PF 1.78 → 1.95, 54 → 65 trades) · Pepperstone +10.0 → +9.0% · IC Markets +9.8 → +8.8% · Capital.com +13.2 → +12.0% · FXCM +11.3 → +14.1%. Same max DD.
 Verdict: about twice as many trades for roughly the same total edge (lower PF per trade). Marginal improvement, not a breakthrough.
+
+## Losing streaks — causes and fixes (2026-11-28)
+Streak losses (runs ≥5) vs other trades: ATR >1.2× its 20-day median (win 23–24%, ≈0R/trade), more often against the 4h trend (62% vs 74% with it for winners), New York session over-represented (50% vs ~30%), clustered at market turns (Sep 2025, Apr–May 2026). Volume, setup type and macro alignment do not explain them.
+
+Dukascopy, 2025 / 2026 (R, PF, max DD in R, worst run of full losses):
+| Variant | Trades | Win % | PF | R | Max DD | Worst |
+|---|---|---|---|---|---|---|
+| v4.1 | 103 / 114 | 30 / 33 | 1.25 / 1.43 | +18.0 / +32.9 | 8.6 / 9.9 | 6 / 9 |
+| A: skip high vol (ATR>1.2×) | 77 / 97 | 35 / 36 | 1.46 / 1.59 | +24.2 / +37.8 | 6.9 / 9.4 | 6 / 9 |
+| B: skip high vol + no Friday | 56 / 73 | 36 / 42 | 1.56 / 2.09 | +21.3 / +46.8 | 6.5 / 9.3 | 6 / 9 |
+| BE at 1R only when high vol/Friday | 117 / 119 | 25 / 32 (+19 / 13% BE) | 1.26 / 1.67 | +17.0 / +44.0 | 7.4 / 10.0 | 4 / 9 |
+| BE at 1R when any risk flag (vol/against 4h/NY/Fri) | 122 / 131 | 22 / 24 | 1.23 / 1.44 | +14.8 / +27.9 | 7.4 / 10.0 | 4 / 7 |
+| BE at 1R on every trade | 124 / 138 | 20 / 20 | 1.21 / 1.31 | +12.7 / +17.9 | 7.7 / 8.5 | 4 / 7 |
+Always-follow-4h: +24.6 / +24.5. Targeted BE ≈ v4.1 in 2025, better in 2026; skipping risky trades (B) is better in both years. BE on every trade still hurts.

@@ -9,21 +9,17 @@ from research.backtest import run, P
 from research.dukascopy import load_1m
 from research.profile import session_profiles, attach_levels
 
+BASE = dict(vpSetups=True, vpVol=1.5, vpRejOnly=True, vpTarget=True)   # v4.1
 VARIANTS = {
-    "v4 (no profile)": {},
-    "+VA rejection only (vol 1.5)": dict(vpSetups=True, vpVol=1.5, vpRejOnly=True),
-    "+VA rejection only (vol 2.5)": dict(vpSetups=True, vpVol=2.5, vpRejOnly=True),
-    "+VA rejection (1.5) + TP level": dict(vpSetups=True, vpVol=1.5, vpRejOnly=True, vpTarget=True),
-    "level ≤0.5 ATR": dict(vpLevel=0.5),
-    "level ≤0.25 ATR": dict(vpLevel=0.25),
-    "+VA setups (vol 1.5)": dict(vpSetups=True, vpVol=1.5),
-    "+VA setups (vol 2.5)": dict(vpSetups=True, vpVol=2.5),
-    "VA setups only (vol 1.5)": dict(vpSetups=True, vpVol=1.5, vpOnlySetups=True),
-    "VA setups only (vol 2.5)": dict(vpSetups=True, vpVol=2.5, vpOnlySetups=True),
-    "TP at profile level": dict(vpTarget=True),
-    "+VA setups + TP level": dict(vpSetups=True, vpVol=1.5, vpTarget=True),
-    "level ≤0.5 + TP level": dict(vpLevel=0.5, vpTarget=True),
+    "v4.1 (no BE)": BASE,
+    "A: skip high vol (reference)": {**BASE, "maxAtrRel": 1.2},
+    "B: skip high vol + no Friday (reference)": {**BASE, "maxAtrRel": 1.2, "noFriday": True},
 }
+for at in (1.0, 1.5, 2.0):
+    VARIANTS[f"BE@{at}R if high vol"] = {**BASE, "beCrit": ("vol",), "beAt": at}
+    VARIANTS[f"BE@{at}R if high vol/Friday"] = {**BASE, "beCrit": ("vol", "fri"), "beAt": at}
+    VARIANTS[f"BE@{at}R if any risk (vol/4h/NY/Fri)"] = {**BASE, "beCrit": ("vol", "ctr4h", "ny", "fri"), "beAt": at}
+    VARIANTS[f"BE@{at}R on every trade"] = {**BASE, "beCrit": ("all",), "beAt": at}
 
 
 def build():
@@ -32,6 +28,7 @@ def build():
     prof = session_profiles(m1)
     prof.to_pickle("data/profiles.pkl")
     b = attach_levels(b, prof)
+    b["atr_rel"] = b.atr / b.atr.rolling(96 * 20).median()
     b.to_pickle("data/vp_bars.pkl")
     print("sessions:", len(prof), "| median value-area width $", round((prof.vah - prof.val).median(), 1))
 
@@ -63,7 +60,7 @@ def one(job):
 
 if __name__ == "__main__":
     import os
-    if not os.path.exists("data/vp_bars.pkl"): build()
+    if not os.path.exists("data/vp_bars.pkl") or "atr_rel" not in pd.read_pickle("data/vp_bars.pkl").columns: build()
     pk = picks()
     jobs = [(q, c, v) for q, c in pk.items() for v in VARIANTS]
     with mp.get_context("fork").Pool(8) as pool:
@@ -90,4 +87,4 @@ if __name__ == "__main__":
     print(T.groupby(["variant", "year"]).R.agg(n="count", win=lambda x: round((x > 0).mean() * 100), pf=pf, R="sum").round(2).unstack().to_string())
     va = T[T.setup.str.startswith("VA") & T.variant.str.contains("vol 1.5")]
     print(va.groupby(["year", "setup"]).R.agg(n="count", avgR="mean", R="sum").round(2).to_string())
-    T.to_csv("data/vp_trades.csv", index=False)
+    T.to_csv("data/streak_trades.csv", index=False)

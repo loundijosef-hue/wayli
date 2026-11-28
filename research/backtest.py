@@ -136,6 +136,12 @@ class P:
     vpTarget: bool = False      # TP at the next profile level if it is 2-5R away (else targetR)
     vpOnlySetups: bool = False  # trade ONLY the value-area setups
     vpRejOnly: bool = False     # value-area setups: rejections only (no acceptance/breakout)
+    maxAtrRel: float = 0.0      # >0: skip entries when ATR > this x its 20-day median (volatility expansion)
+    force4h: bool = False       # always require the 4h trend (on top of the seasonal filter)
+    noFriday: bool = False      # no new entries on Friday (trading day, NY close)
+    skipNY: str = ''            # '' | 'va' (no value-area setups in New York) | 'all'
+    beCrit: tuple = ()          # risky-trade criteria -> break-even: 'vol' (ATR>1.2x), 'ctr4h' (against 4h), 'ny', 'fri', 'all' (every trade)
+    beAt: float = 1.0           # move SL to entry once the trade has reached this many R
 
 
 def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
@@ -150,6 +156,11 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
     tr_up = b[f'trendUp{p.trend}'].values if p.trend else None
     aL = b[p.allow + 'L'].values if p.allow else None
     aS = b[p.allow + 'S'].values if p.allow else None
+    atrRel = b.atr_rel.values if p.maxAtrRel else None
+    if p.beCrit:
+        atrRel = b.atr_rel.values
+    up4 = b.up4h.values if (p.force4h or p.beCrit) else None
+    dow = (b.index + pd.Timedelta(hours=3)).dayofweek.values if (p.noFriday or p.beCrit) else None
     useVP = p.vpLevel > 0 or p.vpSetups or p.vpTarget
     if useVP:
         pPOC, pVAH, pVAL = b.pPOC.values, b.pVAH.values, b.pVAL.values
@@ -162,7 +173,7 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
     for i in range(1, n):
         # ── manage open position (exits intrabar, Pine OHLC path) ──
         if pos != 0 and i > eBar:
-            r = abs(eP - sP)
+            r = r0
             exit_px = None
             o = O[i]
             # gap through stop/target at the open
@@ -179,14 +190,18 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
                     if pos == -1 and px == H[i] and H[i] >= sP: exit_px, why = sP, "sl"; break
                     if pos == -1 and px == L[i] and L[i] <= tP: exit_px, why = tP, "tp"; break
             maxR = max(maxR, (H[i] - eP) / r if pos == 1 else (eP - L[i]) / r)
+            if exit_px is None and risky and maxR >= p.beAt:
+                sP = max(sP, eP) if pos == 1 else min(sP, eP)          # break-even from the next bar
             if exit_px is None and p.tsBars > 0 and i - eBar >= p.tsBars and maxR < 0.5:
                 exit_px, why = C[i], "time"
             if exit_px is not None:
                 pnl_px = (exit_px - eP) * pos - p.spread
                 pnl = pnl_px * qty
                 eq += pnl
+                if why == "sl" and abs(exit_px - eP) < 1e-9:
+                    why = "be"
                 trades.append(dict(entry=t[eBar], exit=t[i], setup=tag, sess=sess[eBar], dir=pos,
-                                   R=pnl_px / r, pnl=pnl, why=why, vIntra=vI_e))
+                                   R=pnl_px / r, pnl=pnl, why=why, vIntra=vI_e, risky=risky))
                 pos = 0
 
         # ── RSI zones ──
@@ -252,6 +267,14 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             sl = (H[i] if (revS or vaRS) else max(H[i], vw[i]) if contS else max(H[i], sZh) if rsiS
                   else max(H[i], pVAL[i])) + atr[i] * p.slBufAtr
             sl = max(sl, C[i] + atr[i] * 0.3)
+        if d and p.maxAtrRel and not np.isnan(atrRel[i]) and atrRel[i] > p.maxAtrRel:
+            d = 0
+        if d and p.force4h and not np.isnan(up4[i]) and (up4[i] == 1) != (d == 1):
+            d = 0
+        if d and p.noFriday and dow[i] == 4:
+            d = 0
+        if d and p.skipNY and sess[i] == "NewYork" and (p.skipNY == "all" or tag.startswith("VA")):
+            d = 0
         if d and p.vpLevel > 0:
             ref = C[i] if tag in ("CONT", "VA-ACC") else (L[i] if d == 1 else H[i])
             lv = LV[i][~np.isnan(LV[i])]
@@ -261,7 +284,11 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             risk = abs(C[i] - sl)
             qty = np.floor(eq * p.riskPct / 100 / risk) if risk > 0 else 0
             if qty >= 1:
-                pos, eP, sP, eBar, maxR, vI_e = d, C[i], sl, i, 0.0, vI[i]
+                pos, eP, sP, eBar, maxR, vI_e, r0 = d, C[i], sl, i, 0.0, vI[i], risk
+                crit = {"vol": not np.isnan(atrRel[i]) and atrRel[i] > 1.2 if p.beCrit else False,
+                        "ctr4h": (not np.isnan(up4[i])) and ((up4[i] == 1) != (d == 1)) if p.beCrit else False,
+                        "ny": sess[i] == "NewYork", "fri": dow[i] == 4 if p.beCrit else False, "all": True}
+                risky = any(crit[c] for c in p.beCrit)
                 tP = C[i] + d * risk * p.targetR
                 if p.vpTarget:
                     lv = LV[i][~np.isnan(LV[i])]
