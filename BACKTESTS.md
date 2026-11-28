@@ -1,0 +1,64 @@
+# Backtest log
+
+## 2026-11-28 — VWAP + volume setups, TradingView Strategy Tester
+OANDA:XAUUSD, 15m, Jun 1 – Nov 27 2026 (the history TradingView Essential allows). $25K, 0.5% risk per trade, 2R target, slippage included, 80/20 split on 2026-10-24.
+
+| Variant (full period) | Trades | Win % | Profit factor | Net | Max DD |
+|---|---|---|---|---|---|
+| No filters, BE at 1R | 91 | 25% | 0.94 | −1.06% | 7.09% |
+| Macro + GVZ filters, BE at 1R | 66 | 26% | 1.13 | +1.57% | 3.77% |
+| Filters, BE at 1.5R | 65 | 29% | 1.17 | +2.26% | 4.02% |
+| **Filters, no BE** | 65 | 35% | **1.45** | **+5.94%** | **2.76%** |
+
+80/20 for "filters, no BE": Train 53 trades, PF 1.22, +2.41%, DD 2.32%. Test 12 trades, PF 2.82, +3.45%, DD 1.32%.
+
+**Findings**
+- The macro filter (real yields + DXY) and the GVZ stress filter cut the drawdown from 7.1% to about 3% and turn the result from losing to winning.
+- Moving SL to BE at 1R or 1.5R lowers results on this 2R setup, because winners get stopped at entry before reaching the target.
+- Shorts (CONT S and REV S) made most of the profit. Gold fell from about 4,400 to 3,650 over this period, so this may be a regime effect.
+- **Not proven yet.** The test window has only 12 trades (the rule needs 20 or more), and the sample covers 6 months of one trend. Next: a longer backtest in Python on 2 years of 60m data.
+
+## 2026-11-28 (v2): session volume + bank/psych levels + higher R:R
+Same data. Each trade logged its features (via Pine `log.info`): entry-bar volume vs the average bar of the current session (`v`), vs that session's 20-day norm (`b`), and the nearest $25/$50/$100 level with its distance in ATR. Raw trades are in `data/backtests/tv_v2_3R_trades.csv`.
+
+**Winners vs losers (55 trades, 3R target, no volume filter)**
+| Volume vs session so far | Trades | Win % | Avg R |
+|---|---|---|---|
+| < 2× | 20 | 15% | −0.18 |
+| 2–3× | 16 | 31% | +0.43 |
+| 3–4× | 11 | 45% | +0.73 |
+| > 4× | 8 | 38% | +0.67 |
+
+Setups within 0.5 ATR of a level averaged +0.48 to +0.63R, against +0.06 to +0.17R further away. The rule was chosen on the first 80% only: `v ≥ 2.5×` gave Train +0.58R per trade and Test +1.25R.
+
+**TradingView, macro and GVZ filters on, no BE, volume ≥ 2.5× session**
+| Target | Trades | Win % | Profit factor | Net | Max DD |
+|---|---|---|---|---|---|
+| 2R | 33 | 39% | 1.81 | +4.66% | 2.32% |
+| 2.5R | 31 | 39% | 2.20 | +6.56% | 1.81% |
+| **3R** | 30 | 43% | **3.39** | **+12.17%** | **1.37%** |
+| 3R + level within 0.5 ATR required | 13 | 54% | 3.21 | +5.45% | 0.74% |
+
+80/20 at 3R: Train 22 trades, PF 2.87, +7.37%. Test 9 trades, PF 6.6, +5.71%, 67% wins.
+
+**Applied to the live system:** volume ≥ 2.5× the session average is required in the TradingView signal script. The target is 3R. A level within 0.5 ATR raises the grade one step. BE alerts are off by default in the script (`beR = 0`).
+**Caveat:** this is still only 30 trades over 6 months of a falling market. Confirm on a longer history before trading full size.
+
+## 2026-11-28 (v3): RSI cross → retest setup + smart break-even study
+New setup from the user's "RSI Alerts" idea. RSI(14) crosses its 14-SMA, the cross bar's price becomes a zone, and the entry is the first retest of that zone within 20 bars. It needs a rejection candle, RSI still on the right side of its MA and of 50, and a stop beyond the zone. Also fixed: stop and target are now placed on the entry bar, a minimum stop of 0.3 ATR applies, and margin is set to 1:20, which removed a margin call.
+
+**What the retest needs (112 RSI trades, no filter):** retest-bar volume ≥ 1.2× the session average gave +0.61R per trade; < 0.8× gave −0.26R. The Asia session was best (+0.38R).
+
+**Break-even study (155 trades):** 34 of 97 losers reached +1R before losing. In 23 of those, opposite-direction volume or a volume dry-up appeared after +1R. The same warnings appeared in 26 of 44 winners, so they do not separate winners from losers.
+
+| BE rule (VWAP + RSI retest with vol ≥ 1.2×) | Trades | Win % | PF | Net | Max DD |
+|---|---|---|---|---|---|
+| **Off** | 93 | 37% | **1.90** | **+22.95%** | 4.85% |
+| At +1R | 108 | 26% | 1.67 | +15.54% | 5.49% |
+| Counter-volume after +1R | 103 | 31% | 1.64 | +16.99% | 5.58% |
+| Volume dry-up after +1R | 105 | 30% | 1.70 | +17.82% | 5.67% |
+| Lock +1R at +2R | 108 | 38% | 1.64 | +18.49% | 4.73% |
+
+80/20 (BE off): Train 72 trades, PF 1.46, +9.6%, DD 4.2%. Test 21 trades, PF 3.93, +11.8%, 57% wins. This is the first test window with 20 or more trades.
+**Decision:** no break-even. Run the RSI retest with volume ≥ 1.2× alongside the VWAP setups (volume ≥ 2.5×), with a 3R target.
+**Caveat:** the 4.85% drawdown is about half of a 10% max loss. On the 100K and 50K accounts, risk 0.25–0.35% per trade instead of 0.5%.

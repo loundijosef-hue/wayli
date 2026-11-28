@@ -1,0 +1,210 @@
+//@version=6
+// Monte Christo — BACKTEST v3
+// Setups: VWAP reversal / continuation (volume ≥ 2.5× session) + RSI-cross RETEST (your RSI Alerts idea)
+// Smart break-even modes: fixed R, counter-volume, volume dry-up.
+// Every closed trade is written to Pine Logs:
+//   TRADE;<setup|session|v|b|L|d>;pnl;R;mfeR;counterVol(0/1);dryUp(0/1);entry time
+strategy("MC Backtest v3", overlay = true, initial_capital = 25000, currency = currency.USD,
+         default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
+         slippage = 15, commission_type = strategy.commission.cash_per_order, commission_value = 0,
+         process_orders_on_close = true, max_lines_count = 50, margin_long = 5, margin_short = 5)
+
+// ── Inputs ──────────────────────────────────────────────────────────────
+grpS = "VWAP setups"
+useVwap   = input.bool(true,  "Use VWAP setups", group = grpS)
+bandMult  = input.float(2.0,  "VWAP band (σ)", step = 0.25, group = grpS)
+rvolSpike = input.float(2.0,  "Volume spike = RVOL ≥", step = 0.1, group = grpS)
+minVIntra = input.float(2.5,  "Min volume vs session so far (×)", step = 0.1, group = grpS)
+useRev    = input.bool(true,  "Reversal", group = grpS)
+useCont   = input.bool(true,  "Continuation", group = grpS)
+
+grpR = "RSI retest (your RSI Alerts)"
+useRsi    = input.bool(true,  "Use RSI retest setup", group = grpR)
+rsiLen    = input.int(14,     "RSI length", group = grpR)
+rsiMaLen  = input.int(14,     "RSI MA length (SMA)", group = grpR)
+crossType = input.string("RSI x MA", "Cross that marks the zone", options = ["RSI x MA", "RSI x 30/70", "Both"], group = grpR)
+retestMax = input.int(20,     "Retest must come within (bars)", group = grpR)
+rsiMom    = input.bool(true,  "Momentum: RSI above 50 for longs / below 50 for shorts", group = grpR)
+rsiVwapSide = input.bool(false, "Longs only above VWAP / shorts only below", group = grpR)
+rsiMinV   = input.float(1.2,  "Min volume on retest bar (× session)", step = 0.1, group = grpR)
+
+grpM = "Exits & break-even"
+slBufAtr  = input.float(0.25, "SL buffer × ATR", step = 0.05, group = grpM)
+targetR   = input.float(3.0,  "Target (R)", step = 0.25, group = grpM)
+riskPct   = input.float(0.5,  "Risk per trade %", step = 0.05, group = grpM)
+beMode    = input.string("Off", "Break-even mode", options = ["Off", "At R", "Counter-volume", "Volume dry-up", "Counter or dry-up", "Lock 1R at 2R", "Counter/dry-up + lock"], group = grpM)
+beArm     = input.float(1.0,  "BE armed after (R)", step = 0.25, group = grpM)
+cvMult    = input.float(2.0,  "Counter-volume bar ≥ (× session)", step = 0.1, group = grpM)
+dryMult   = input.float(0.7,  "Dry-up: volume < (× session)", step = 0.1, group = grpM)
+dryBars   = input.int(3,      "Dry-up: for N bars in a row", group = grpM)
+tsBars    = input.int(24,     "Time stop (bars without 0.5R, 0=off)", group = grpM)
+
+grpF = "Filters"
+useMacro  = input.bool(true,  "Macro filter (real yields + DXY)", group = grpF)
+minAlign  = input.float(-0.15, "Min macro alignment", step = 0.05, group = grpF)
+useGvz    = input.bool(true,  "Skip when GVZ in top 10% of year", group = grpF)
+lvlStep   = input.float(25.0, "Bank level step ($)", group = grpF)
+needLevel = input.bool(false, "Require level within", group = grpF)
+lvlMaxAtr = input.float(0.5,  "…ATR", step = 0.1, group = grpF)
+
+grpW = "80 / 20"
+window    = input.string("Full", "Window", options = ["Full", "Train (before split)", "Test (after split)"], group = grpW)
+splitTime = input.time(timestamp("2026-10-24T00:00:00"), "Split date", group = grpW)
+
+// ── Core data ───────────────────────────────────────────────────────────
+[vw, upB, loB] = ta.vwap(hlc3, timeframe.change("D"), bandMult)
+rvol = volume / ta.sma(volume, 20)
+atr  = ta.atr(14)
+h    = hour(time, "UTC")
+sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
+
+ryChg  = request.security("FRED:DFII10", "D", (close - close[5])[1], lookahead = barmerge.lookahead_on) * 100
+dxyChg = request.security("TVC:DXY", "D", (close / close[5] - 1)[1], lookahead = barmerge.lookahead_on) * 100
+gvzPct = request.security("CBOE:GVZ", "D", ta.percentrank(close, 252)[1], lookahead = barmerge.lookahead_on)
+clip(x) => math.max(-1.0, math.min(1.0, x))
+bias     = (3 * (na(ryChg) ? 0.0 : clip(-ryChg / 10)) + 2 * (na(dxyChg) ? 0.0 : clip(-dxyChg))) / 5
+stressed = useGvz and not na(gvzPct) and gvzPct >= 90
+
+// ── Session volume ──────────────────────────────────────────────────────
+var float sVolSum = 0.0
+var int   sBars   = 0
+var array<float> hAsia = array.new_float()
+var array<float> hLon  = array.new_float()
+var array<float> hNY   = array.new_float()
+histOf(s) => s == "Asia" ? hAsia : s == "London" ? hLon : hNY
+if sess != sess[1] and sBars > 0
+    hist = histOf(sess[1])
+    array.push(hist, sVolSum / sBars)
+    if array.size(hist) > 20
+        array.shift(hist)
+    sVolSum := 0.0
+    sBars := 0
+vIntra  = sBars > 0 ? volume / (sVolSum / sBars) : na
+baseArr = histOf(sess)
+vBase   = array.size(baseArr) >= 5 ? volume / array.avg(baseArr) : na
+sVolSum += volume
+sBars   += 1
+
+lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
+
+// ── VWAP setups ─────────────────────────────────────────────────────────
+spike     = useVwap and rvol >= rvolSpike and not na(vIntra) and vIntra >= minVIntra
+revLong   = useRev  and spike and low  < loB and close > loB and close > open
+revShort  = useRev  and spike and high > upB and close < upB and close < open
+contLong  = useCont and spike and close > upB and close[1] <= upB[1] and close > open
+contShort = useCont and spike and close < loB and close[1] >= loB[1] and close < open
+
+// ── RSI cross → retest setup ────────────────────────────────────────────
+rsi   = ta.rsi(close, rsiLen)
+rsiMa = ta.sma(rsi, rsiMaLen)
+xUpMa = ta.crossover(rsi, rsiMa)
+xDnMa = ta.crossunder(rsi, rsiMa)
+xUp30 = ta.crossover(rsi, 30)
+xDn70 = ta.crossunder(rsi, 70)
+bullX = (crossType != "RSI x 30/70" and xUpMa) or (crossType != "RSI x MA" and xUp30)
+bearX = (crossType != "RSI x 30/70" and xDnMa) or (crossType != "RSI x MA" and xDn70)
+var float bZone = na
+var float bZoneLo = na
+var int   bBar = na
+var float sZone = na
+var float sZoneHi = na
+var int   sBar = na
+if bullX
+    bZone := close, bZoneLo := low, bBar := bar_index
+if bearX
+    sZone := close, sZoneHi := high, sBar := bar_index
+// zone expires or breaks
+if not na(bZone) and (bar_index - bBar > retestMax or close < bZoneLo)
+    bZone := na
+if not na(sZone) and (bar_index - sBar > retestMax or close > sZoneHi)
+    sZone := na
+rsiVolOk = rsiMinV <= 0 or (not na(vIntra) and vIntra >= rsiMinV)
+rsiLong  = useRsi and not na(bZone) and bar_index - bBar >= 2 and low <= bZone and close > bZone and close > open
+           and rsi > rsiMa and (not rsiMom or rsi > 50) and (not rsiVwapSide or close > vw) and rsiVolOk
+rsiShort = useRsi and not na(sZone) and bar_index - sBar >= 2 and high >= sZone and close < sZone and close < open
+           and rsi < rsiMa and (not rsiMom or rsi < 50) and (not rsiVwapSide or close < vw) and rsiVolOk
+
+// ── Entries ─────────────────────────────────────────────────────────────
+inWindow = window == "Full" or (window == "Train (before split)" ? time < splitTime : time >= splitTime)
+
+var float eP = na
+var float sP = na
+var float tP = na
+var float curStop = na
+var int   eBar = na
+var float maxR = 0.0
+var float riskUsd = na
+var bool  csSeen = false
+var bool  duSeen = false
+var int   dryCnt = 0
+
+if strategy.position_size == 0 and inWindow and not stressed
+    int d = 0
+    float sl = na
+    string tag = ""
+    longOk  = not useMacro or bias >= minAlign
+    shortOk = not useMacro or -bias >= minAlign
+    if longOk and (revLong or contLong or rsiLong)
+        d := 1
+        tag := revLong ? "REV L" : contLong ? "CONT L" : "RSI L"
+        sl := revLong ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+    else if shortOk and (revShort or contShort or rsiShort)
+        d := -1
+        tag := revShort ? "REV S" : contShort ? "CONT S" : "RSI S"
+        sl := revShort ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+    if d != 0
+        ref  = str.startswith(tag, "CONT") ? close : (d == 1 ? low : high)
+        lvl  = math.round(ref / lvlStep) * lvlStep
+        dAtr = math.abs(ref - lvl) / atr
+        sl := d == 1 ? math.min(sl, close - atr * 0.3) : math.max(sl, close + atr * 0.3)
+        risk = math.abs(close - sl)
+        qty  = risk > 0 ? math.floor(strategy.equity * riskPct / 100 / risk) : 0
+        if (not needLevel or dAtr <= lvlMaxAtr) and qty >= 1
+            riskUsd := risk * qty, eP := close, sP := sl, curStop := sl, eBar := bar_index, maxR := 0.0
+            csSeen := false, duSeen := false, dryCnt := 0
+            tP := d == 1 ? close + risk * targetR : close - risk * targetR
+            id = tag + "|" + sess + "|v" + str.tostring(vIntra, "#.#") + "|b" + str.tostring(vBase, "#.#")
+                 + "|L" + lvlType(lvl) + "|d" + str.tostring(dAtr, "#.##")
+            strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty = qty)
+            strategy.exit("exit", stop = sl, limit = tP)
+            if d == 1
+                bZone := na
+            else
+                sZone := na
+
+// ── Management ──────────────────────────────────────────────────────────
+if strategy.position_size != 0 and bar_index > eBar
+    dir = strategy.position_size > 0 ? 1 : -1
+    r   = math.abs(eP - sP)
+    maxR := math.max(maxR, dir == 1 ? (high - eP) / r : (eP - low) / r)
+    armed = maxR >= beArm
+    counterBar = (dir == 1 ? close < open : close > open) and not na(vIntra) and vIntra >= cvMult
+    dryCnt := not na(vIntra) and vIntra < dryMult ? dryCnt + 1 : 0
+    if armed and counterBar
+        csSeen := true
+    if armed and dryCnt >= dryBars
+        duSeen := true
+    moveBE = beMode == "At R" ? armed
+             : beMode == "Counter-volume" ? csSeen
+             : beMode == "Volume dry-up" ? duSeen
+             : beMode == "Counter or dry-up" or beMode == "Counter/dry-up + lock" ? (csSeen or duSeen) : false
+    if moveBE
+        curStop := dir == 1 ? math.max(curStop, eP) : math.min(curStop, eP)
+    if (beMode == "Lock 1R at 2R" or beMode == "Counter/dry-up + lock") and maxR >= 2
+        curStop := dir == 1 ? math.max(curStop, eP + r) : math.min(curStop, eP - r)
+    strategy.exit("exit", stop = curStop, limit = tP)
+    if tsBars > 0 and bar_index - eBar >= tsBars and maxR < 0.5
+        strategy.close_all("time stop")
+
+if strategy.closedtrades > strategy.closedtrades[1]
+    k = strategy.closedtrades - 1
+    log.info("TRADE;" + strategy.closedtrades.entry_id(k) + ";" + str.tostring(strategy.closedtrades.profit(k), "#.##")
+             + ";" + str.tostring(strategy.closedtrades.profit(k) / riskUsd[1], "#.##")
+             + ";" + str.tostring(maxR[1], "#.##") + ";" + (csSeen[1] ? "1" : "0") + ";" + (duSeen[1] ? "1" : "0")
+             + ";" + str.format_time(strategy.closedtrades.entry_time(k), "yyyy-MM-dd HH:mm", "UTC"))
+
+plot(vw, "VWAP", color.orange, 2)
+plot(upB, "Upper", color.new(color.red, 50))
+plot(loB, "Lower", color.new(color.green, 50))
+plot(bZone, "RSI bull zone", color.new(color.lime, 0), 2, plot.style_linebr)
+plot(sZone, "RSI bear zone", color.new(color.fuchsia, 0), 2, plot.style_linebr)

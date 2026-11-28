@@ -1,0 +1,95 @@
+# ─────────────────────────────────────────────────────────────
+#  YOUR PROP ACCOUNTS — update `balance` (and `day_start`) daily
+#  All accounts: FundingPips 2-Step (Student) EVALUATION
+#  Assumed rules: 10% static max loss, 5% daily loss,
+#  target 8% (phase 1) / 5% (phase 2). Verify on your dashboard.
+#
+#  Risk plan (agreed 2026-11-28, from the Monte Carlo pass/blow study):
+#    10K = sprint 1.5% · 25K = main 1.0% · 50K/100K = recovery 0.5%
+#    Rule: 3% below the account's peak → risk is cut in half until a new peak.
+# ─────────────────────────────────────────────────────────────
+accounts:
+  - id: FP-100K
+    role: recovery
+    risk_pct: 0.5         # % of starting size risked per trade
+    min_grade: A          # takes only A, AA, AAA signals
+    phase: 1              # 1 = target 8%, 2 = target 5%
+    size: 100000          # starting balance
+    balance: 94000        # current balance (-6%)
+    peak: 94000           # highest balance since 2026-11-28 (3%-from-peak rule starts today)
+    day_start: 94000      # balance/equity at the start of today (daily-loss reference)
+    max_loss_pct: 10      # static max loss, % of starting balance
+    daily_loss_pct: 5     # daily loss, % of day_start
+    stage: evaluation
+
+  - id: FP-50K
+    role: recovery
+    risk_pct: 0.5
+    min_grade: A
+    phase: 1
+    size: 50000
+    balance: 47500        # -5%
+    peak: 47500
+    day_start: 47500
+    max_loss_pct: 10
+    daily_loss_pct: 5
+    stage: evaluation
+
+  - id: FP-25K
+    role: main
+    risk_pct: 1.0
+    min_grade: BBB
+    phase: 1
+    size: 25000
+    balance: 24750        # -1%
+    peak: 24750
+    day_start: 24750
+    max_loss_pct: 10
+    daily_loss_pct: 5
+    stage: evaluation
+
+  - id: FP-10K
+    role: sprint
+    risk_pct: 1.5
+    min_grade: BBB
+    phase: 1
+    size: 10000
+    balance: 9900         # -1%
+    peak: 9900
+    day_start: 9900
+    max_loss_pct: 10
+    daily_loss_pct: 5
+    stage: evaluation
+
+# ─────────────────────────────────────────────────────────────
+#  RISK POLICY
+# ─────────────────────────────────────────────────────────────
+risk:
+  # Grade scales the account's risk_pct (BBB = weakest allowed signal → half size)
+  grade_mult: {AAA: 1.0, AA: 1.0, A: 1.0, BBB: 0.5}
+
+  # 3%-from-peak brake
+  peak_brake_pct: 3.0         # balance ≥ 3% below peak …
+  peak_brake_mult: 0.5        # … → risk × 0.5
+
+  # Automatic safety by remaining max-loss room (health = room left / full 10%)
+  modes:
+    normal:   {min_health: 0.70, risk_mult: 1.00}
+    caution:  {min_health: 0.40, risk_mult: 1.00}
+    recovery: {min_health: 0.00, risk_mult: 0.50}
+
+  # Survival caps: never risk more than this share of what is left
+  max_share_of_buffer: 0.20   # ≥5 straight full losses before a max-loss breach
+  max_share_of_daily: 0.40    # ≤ 40% of today's remaining daily room
+
+  oz_per_lot: 100             # XAUUSD: 1.00 lot = 100 oz → $1 move = $100/lot
+  lot_step: 0.01
+  min_lot: 0.01
+
+trade_management:
+  breakeven_at_r: 0            # 0 = no break-even alerts (every BE rule lowered backtest results)
+  breakeven_at_em_frac: 0.5
+  time_stop_hours: 6           # alert if trade hasn't reached 0.5R after this
+
+news:
+  blackout_minutes: 10         # no open/close ± this many minutes around high-impact USD news

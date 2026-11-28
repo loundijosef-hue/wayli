@@ -1,0 +1,40 @@
+name: wayli
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"     # every 10 min (GitHub may start a few minutes late)
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wayli
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - run: pip install -r requirements-job.txt
+
+      - name: Run job
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python -m mc.job
+
+      - name: Save state
+        run: |
+          git config user.name "wayli-bot"
+          git config user.email "wayli-bot@users.noreply.github.com"
+          git add state/
+          git diff --cached --quiet || (git commit -m "state" -q && git pull --rebase -q && git push -q)
