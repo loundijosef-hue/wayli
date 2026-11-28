@@ -4,7 +4,7 @@
 // Smart break-even modes: fixed R, counter-volume, volume dry-up.
 // Every closed trade is written to Pine Logs:
 //   TRADE;<setup|session|v|b|L|d>;pnl;R;mfeR;counterVol(0/1);dryUp(0/1);entry time
-strategy("MC Backtest v4", overlay = true, initial_capital = 25000, currency = currency.USD,
+strategy("MC Backtest v4.1", overlay = true, initial_capital = 25000, currency = currency.USD,
          default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
          slippage = 15, commission_type = strategy.commission.cash_per_order, commission_value = 0,
          process_orders_on_close = true, max_lines_count = 50, margin_long = 5, margin_short = 5)
@@ -51,6 +51,12 @@ grpW = "80 / 20"
 window    = input.string("Full", "Window", options = ["Full", "Train (before split)", "Test (after split)"], group = grpW)
 splitTime = input.time(timestamp("2026-10-24T00:00:00"), "Split date", group = grpW)
 useSeason = input.bool(true, "Seasonal settings per quarter (v4)", group = grpW)
+
+grpV = "Session volume profile (v4.1)"
+useVA   = input.bool(true,  "Value-area rejection setup", group = grpV)
+vaVol   = input.float(1.5,  "VA rejection: min volume vs session (×)", step = 0.1, group = grpV)
+useVPtp = input.bool(true,  "TP at next profile level when it is 2-5R away", group = grpV)
+vpBin   = input.float(1.0,  "Profile row size ($)", step = 0.5, group = grpV)
 
 // ── Seasonal table: [obos, htf, setups, vwapVol, rsiVol, targetR] ───────
 // obos: off | guard | extreme | pullback · htf: off | d50 | d100 | 4h | 4h+d100 · setups: all | vwap | rsi
@@ -115,6 +121,68 @@ baseArr = histOf(sess)
 vBase   = array.size(baseArr) >= 5 ? volume / array.avg(baseArr) : na
 sVolSum += volume
 sBars   += 1
+
+// ── Session volume profile (built from 1-minute candles, like SVP HD) ───
+// previous session POC / VAH / VAL (70% value area) + naked POCs (not traded through since)
+[ltfP, ltfV] = request.security_lower_tf(syminfo.tickerid, "1", [hlc3, volume])
+var map<int, float> prof = map.new<int, float>()
+var float pPOC = na
+var float pVAH = na
+var float pVAL = na
+var array<float> nakedArr = array.new_float()
+if sess != sess[1] and map.size(prof) > 0
+    ks = map.keys(prof)
+    vs = map.values(prof)
+    kmin = array.min(ks)
+    kmax = array.max(ks)
+    n = kmax - kmin + 1
+    hist = array.new_float(n, 0.0)
+    total = 0.0
+    for j = 0 to array.size(ks) - 1
+        array.set(hist, array.get(ks, j) - kmin, array.get(vs, j))
+        total += array.get(vs, j)
+    pocI = array.indexof(hist, array.max(hist))
+    i0 = pocI
+    i1 = pocI
+    acc = array.get(hist, pocI)
+    while acc < 0.7 * total and (i0 > 0 or i1 < n - 1)
+        up = i1 < n - 1 ? array.get(hist, i1 + 1) : -1.0
+        dn = i0 > 0 ? array.get(hist, i0 - 1) : -1.0
+        if up >= dn
+            i1 += 1
+            acc += up
+        else
+            i0 -= 1
+            acc += dn
+    if not na(pPOC)
+        array.push(nakedArr, pPOC)
+        if array.size(nakedArr) > 50
+            array.shift(nakedArr)
+    pPOC := (kmin + pocI + 0.5) * vpBin
+    pVAH := (kmin + i1 + 1) * vpBin
+    pVAL := (kmin + i0) * vpBin
+    map.clear(prof)
+if array.size(ltfP) > 0
+    for j = 0 to array.size(ltfP) - 1
+        k = int(math.floor(array.get(ltfP, j) / vpBin))
+        map.put(prof, k, nz(map.get(prof, k)) + array.get(ltfV, j))
+// levels known before this bar: prev session POC/VAH/VAL + 5 most recent naked POCs
+vpLevels = array.from(pPOC, pVAH, pVAL)
+if array.size(nakedArr) > 0
+    for j = 0 to math.min(5, array.size(nakedArr)) - 1
+        array.push(vpLevels, array.get(nakedArr, array.size(nakedArr) - 1 - j))
+// TP in R at the nearest profile level 2-5R ahead (na if none)
+vpTargetR(int d, float entry, float risk) =>
+    float best = na
+    for lv in vpLevels
+        if not na(lv)
+            a = (lv - entry) * d / risk
+            if a >= 2 and a <= 5 and (na(best) or a < best)
+                best := a
+    best
+vaOk  = useVA and not na(pVAH) and not na(vIntra) and vIntra >= vaVol
+vaRejShort = vaOk and high > pVAH and close < pVAH and close < open
+vaRejLong  = vaOk and low < pVAL and close > pVAL and close > open
 
 lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
 
@@ -185,14 +253,14 @@ if strategy.position_size == 0 and inWindow and not stressed
     string tag = ""
     longOk  = (not useMacro or bias >= minAlign) and obosL and htfL
     shortOk = (not useMacro or -bias >= minAlign) and obosS and htfS
-    if longOk and (revLong or contLong or rsiLong)
+    if longOk and (revLong or contLong or rsiLong or vaRejLong)
         d := 1
-        tag := revLong ? "REV L" : contLong ? "CONT L" : "RSI L"
-        sl := revLong ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
-    else if shortOk and (revShort or contShort or rsiShort)
+        tag := revLong ? "REV L" : contLong ? "CONT L" : rsiLong ? "RSI L" : "VA L"
+        sl := revLong or tag == "VA L" ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+    else if shortOk and (revShort or contShort or rsiShort or vaRejShort)
         d := -1
-        tag := revShort ? "REV S" : contShort ? "CONT S" : "RSI S"
-        sl := revShort ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+        tag := revShort ? "REV S" : contShort ? "CONT S" : rsiShort ? "RSI S" : "VA S"
+        sl := revShort or tag == "VA S" ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
     if d != 0
         ref  = str.startswith(tag, "CONT") ? close : (d == 1 ? low : high)
         lvl  = math.round(ref / lvlStep) * lvlStep
@@ -203,7 +271,9 @@ if strategy.position_size == 0 and inWindow and not stressed
         if (not needLevel or dAtr <= lvlMaxAtr) and qty >= 1
             riskUsd := risk * qty, eP := close, sP := sl, curStop := sl, eBar := bar_index, maxR := 0.0
             csSeen := false, duSeen := false, dryCnt := 0
-            tP := d == 1 ? close + risk * tgtR : close - risk * tgtR
+            vpR = useVPtp ? vpTargetR(d, close, risk) : na
+            tR  = na(vpR) ? tgtR : vpR
+            tP := d == 1 ? close + risk * tR : close - risk * tR
             id = tag + "|" + sess + "|v" + str.tostring(vIntra, "#.#") + "|b" + str.tostring(vBase, "#.#")
                  + "|L" + lvlType(lvl) + "|d" + str.tostring(dAtr, "#.##")
             strategy.entry(id, d == 1 ? strategy.long : strategy.short, qty = qty)
@@ -244,6 +314,16 @@ if strategy.closedtrades > strategy.closedtrades[1]
              + ";" + str.tostring(maxR[1], "#.##") + ";" + (csSeen[1] ? "1" : "0") + ";" + (duSeen[1] ? "1" : "0")
              + ";" + str.format_time(strategy.closedtrades.entry_time(k), "yyyy-MM-dd HH:mm", "UTC"))
 
+// a bar that trades through a naked POC "fills" it
+if barstate.isconfirmed and array.size(nakedArr) > 0
+    for j = array.size(nakedArr) - 1 to 0
+        x = array.get(nakedArr, j)
+        if low <= x and x <= high
+            array.remove(nakedArr, j)
+
+plot(pPOC, "Prev session POC", color.new(color.yellow, 20), 2, plot.style_stepline)
+plot(pVAH, "Prev session VAH", color.new(color.aqua, 50), 1, plot.style_stepline)
+plot(pVAL, "Prev session VAL", color.new(color.aqua, 50), 1, plot.style_stepline)
 plot(vw, "VWAP", color.orange, 2)
 plot(upB, "Upper", color.new(color.red, 50))
 plot(loB, "Lower", color.new(color.green, 50))

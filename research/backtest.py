@@ -129,6 +129,13 @@ class P:
     trend: int = 0              # 0 off; N = only trade in direction of prev-day close vs N-day SMA
     rsiOnlyTrend: bool = False  # trend filter only for RSI retests
     allow: str = ''             # column prefix with per-bar allowL/allowS masks (OB/OS + higher-TF filters)
+    # session volume profile (research/profile.py columns pPOC/pVAH/pVAL/nk0..4)
+    vpLevel: float = 0.0        # >0: only take trades whose reference price is within this many ATR of a profile level
+    vpSetups: bool = False      # add value-area rejection / acceptance setups
+    vpVol: float = 1.5          # volume (x session) needed for the value-area setups
+    vpTarget: bool = False      # TP at the next profile level if it is 2-5R away (else targetR)
+    vpOnlySetups: bool = False  # trade ONLY the value-area setups
+    vpRejOnly: bool = False     # value-area setups: rejections only (no acceptance/breakout)
 
 
 def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
@@ -143,6 +150,10 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
     tr_up = b[f'trendUp{p.trend}'].values if p.trend else None
     aL = b[p.allow + 'L'].values if p.allow else None
     aS = b[p.allow + 'S'].values if p.allow else None
+    useVP = p.vpLevel > 0 or p.vpSetups or p.vpTarget
+    if useVP:
+        pPOC, pVAH, pVAL = b.pPOC.values, b.pVAH.values, b.pVAL.values
+        LV = np.column_stack([pPOC, pVAH, pVAL] + [b[f"nk{k}"].values for k in range(5)])
     eq = p.capital
     trades = []
     pos = 0
@@ -209,6 +220,16 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
                 and rsi[i] < rma_[i] and rsi[i] < 50 and rsiVol)
         if not p.useRsi: rsiL = rsiS = False
         if not p.useVwap: revL = revS = contL = contS = False
+        vaRL = vaRS = vaBL = vaBS = False
+        if p.vpSetups and not np.isnan(pVAH[i]):
+            vok = okV and vI[i] >= p.vpVol
+            vaRS = vok and H[i] > pVAH[i] and C[i] < pVAH[i] and bear          # rejected above value
+            vaRL = vok and L[i] < pVAL[i] and C[i] > pVAL[i] and bull          # rejected below value
+            vaBL = vok and C[i] > pVAH[i] and C[i - 1] <= pVAH[i] and bull     # accepted above value
+            vaBS = vok and C[i] < pVAL[i] and C[i - 1] >= pVAL[i] and bear     # accepted below value
+            if p.vpRejOnly: vaBL = vaBS = False
+        if p.vpOnlySetups:
+            revL = revS = contL = contS = rsiL = rsiS = False
         longOk = not p.useMacro or bias[i] >= p.minAlign
         shortOk = not p.useMacro or -bias[i] >= p.minAlign
         if p.allow:
@@ -219,22 +240,35 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             else:
                 longOk = longOk and tr_up[i] == 1; shortOk = shortOk and tr_up[i] == 0
         d = 0
-        if longOk and (revL or contL or rsiL):
+        if longOk and (revL or contL or rsiL or vaRL or vaBL):
             d = 1
-            tag = "REV" if revL else "CONT" if contL else "RSI"
-            sl = (L[i] if revL else min(L[i], vw[i]) if contL else min(L[i], bZl)) - atr[i] * p.slBufAtr
+            tag = "REV" if revL else "CONT" if contL else "RSI" if rsiL else "VA-REJ" if vaRL else "VA-ACC"
+            sl = (L[i] if (revL or vaRL) else min(L[i], vw[i]) if contL else min(L[i], bZl) if rsiL
+                  else min(L[i], pVAH[i])) - atr[i] * p.slBufAtr
             sl = min(sl, C[i] - atr[i] * 0.3)
-        elif shortOk and (revS or contS or rsiS):
+        elif shortOk and (revS or contS or rsiS or vaRS or vaBS):
             d = -1
-            tag = "REV" if revS else "CONT" if contS else "RSI"
-            sl = (H[i] if revS else max(H[i], vw[i]) if contS else max(H[i], sZh)) + atr[i] * p.slBufAtr
+            tag = "REV" if revS else "CONT" if contS else "RSI" if rsiS else "VA-REJ" if vaRS else "VA-ACC"
+            sl = (H[i] if (revS or vaRS) else max(H[i], vw[i]) if contS else max(H[i], sZh) if rsiS
+                  else max(H[i], pVAL[i])) + atr[i] * p.slBufAtr
             sl = max(sl, C[i] + atr[i] * 0.3)
+        if d and p.vpLevel > 0:
+            ref = C[i] if tag in ("CONT", "VA-ACC") else (L[i] if d == 1 else H[i])
+            lv = LV[i][~np.isnan(LV[i])]
+            if lv.size == 0 or np.abs(lv - ref).min() / atr[i] > p.vpLevel:
+                d = 0
         if d:
             risk = abs(C[i] - sl)
             qty = np.floor(eq * p.riskPct / 100 / risk) if risk > 0 else 0
             if qty >= 1:
                 pos, eP, sP, eBar, maxR, vI_e = d, C[i], sl, i, 0.0, vI[i]
                 tP = C[i] + d * risk * p.targetR
+                if p.vpTarget:
+                    lv = LV[i][~np.isnan(LV[i])]
+                    ahead = (lv - C[i]) * d / risk                      # in R, in trade direction
+                    ok = ahead[(ahead >= 2) & (ahead <= 5)]
+                    if ok.size:
+                        tP = C[i] + d * risk * ok.min()
                 if d == 1: bZ = np.nan
                 else: sZ = np.nan
     return pd.DataFrame(trades)

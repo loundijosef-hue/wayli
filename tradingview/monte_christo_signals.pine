@@ -1,6 +1,6 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────
-//  Monte Christo — LIVE signals v4  →  straight to Telegram (no server)
+//  Monte Christo — LIVE signals v4.1 (v4 + session volume profile)  →  straight to Telegram (no server)
 //  v4 = v3 rules + SEASONAL settings: each quarter uses the settings that worked best in the
 //  same quarter of the previous year (research/seasonal.py → config/quarter_params_YYYY.yaml):
 //    OB/OS guard (1h RSI 70/30), higher-timeframe trend (4h EMA50 / daily SMA 50-100),
@@ -14,7 +14,7 @@
 //  Alert setup: Condition = this script → "Any alert() function call"
 //               Webhook URL = https://api.telegram.org/bot<YOUR_BOT_TOKEN>/sendMessage
 // ─────────────────────────────────────────────────────────────────────────
-indicator("Monte Christo — Gold Signals v4", overlay = true, max_labels_count = 200, max_lines_count = 50)
+indicator("Monte Christo — Gold Signals v4.1", overlay = true, max_labels_count = 200, max_lines_count = 50)
 
 grpT = "Telegram"
 chatId    = input.string("", "Telegram chat id", group = grpT)
@@ -45,6 +45,12 @@ useMacro  = input.bool(true,  "Macro filter", group = grpS)
 skipGvz   = input.bool(true,  "Skip when GVZ in top 10% of year", group = grpS)
 lvlStep   = input.float(25.0, "Bank level step ($)", group = grpS)
 useSeason = input.bool(true,  "Seasonal settings per quarter (overrides volume/target above)", group = grpS)
+
+grpV = "Session volume profile (v4.1)"
+useVA   = input.bool(true,  "Value-area rejection setup", group = grpV)
+vaVol   = input.float(1.5,  "VA rejection: min volume vs session (×)", step = 0.1, group = grpV)
+useVPtp = input.bool(true,  "TP at next profile level when it is 2-5R away", group = grpV)
+vpBin   = input.float(1.0,  "Profile row size ($)", step = 0.5, group = grpV)
 
 // ── Seasonal table: [obos, htf, setups, vwapVol, rsiVol, targetR] ───────
 // obos: off | guard | extreme | pullback · htf: off | d50 | d100 | 4h | 4h+d100 · setups: all | vwap | rsi
@@ -100,6 +106,68 @@ vIntra = sBars > 0 ? volume / (sVolSum / sBars) : na
 sVolSum += volume
 sBars   += 1
 
+// ── Session volume profile (built from 1-minute candles, like SVP HD) ───
+// previous session POC / VAH / VAL (70% value area) + naked POCs (not traded through since)
+[ltfP, ltfV] = request.security_lower_tf(syminfo.tickerid, "1", [hlc3, volume])
+var map<int, float> prof = map.new<int, float>()
+var float pPOC = na
+var float pVAH = na
+var float pVAL = na
+var array<float> nakedArr = array.new_float()
+if sess != sess[1] and map.size(prof) > 0
+    ks = map.keys(prof)
+    vs = map.values(prof)
+    kmin = array.min(ks)
+    kmax = array.max(ks)
+    n = kmax - kmin + 1
+    hist = array.new_float(n, 0.0)
+    total = 0.0
+    for j = 0 to array.size(ks) - 1
+        array.set(hist, array.get(ks, j) - kmin, array.get(vs, j))
+        total += array.get(vs, j)
+    pocI = array.indexof(hist, array.max(hist))
+    i0 = pocI
+    i1 = pocI
+    acc = array.get(hist, pocI)
+    while acc < 0.7 * total and (i0 > 0 or i1 < n - 1)
+        up = i1 < n - 1 ? array.get(hist, i1 + 1) : -1.0
+        dn = i0 > 0 ? array.get(hist, i0 - 1) : -1.0
+        if up >= dn
+            i1 += 1
+            acc += up
+        else
+            i0 -= 1
+            acc += dn
+    if not na(pPOC)
+        array.push(nakedArr, pPOC)
+        if array.size(nakedArr) > 50
+            array.shift(nakedArr)
+    pPOC := (kmin + pocI + 0.5) * vpBin
+    pVAH := (kmin + i1 + 1) * vpBin
+    pVAL := (kmin + i0) * vpBin
+    map.clear(prof)
+if array.size(ltfP) > 0
+    for j = 0 to array.size(ltfP) - 1
+        k = int(math.floor(array.get(ltfP, j) / vpBin))
+        map.put(prof, k, nz(map.get(prof, k)) + array.get(ltfV, j))
+// levels known before this bar: prev session POC/VAH/VAL + 5 most recent naked POCs
+vpLevels = array.from(pPOC, pVAH, pVAL)
+if array.size(nakedArr) > 0
+    for j = 0 to math.min(5, array.size(nakedArr)) - 1
+        array.push(vpLevels, array.get(nakedArr, array.size(nakedArr) - 1 - j))
+// TP in R at the nearest profile level 2-5R ahead (na if none)
+vpTargetR(int d, float entry, float risk) =>
+    float best = na
+    for lv in vpLevels
+        if not na(lv)
+            a = (lv - entry) * d / risk
+            if a >= 2 and a <= 5 and (na(best) or a < best)
+                best := a
+    best
+vaOk  = useVA and not na(pVAH) and not na(vIntra) and vIntra >= vaVol
+vaRejShort = vaOk and high > pVAH and close < pVAH and close < open
+vaRejLong  = vaOk and low < pVAL and close > pVAL and close > open
+
 lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
 
 // ── Setups ──────────────────────────────────────────────────────────────
@@ -145,6 +213,9 @@ trendTxt = "4h " + (up4h == 1.0 ? "up" : "down") + " · daily(50) " + (dUp50 == 
 plot(vw,  "VWAP", color.orange, 2)
 plot(upB, "Upper σ", color.new(color.red, 40))
 plot(loB, "Lower σ", color.new(color.green, 40))
+plot(pPOC, "Prev session POC", color.new(color.yellow, 20), 2, plot.style_stepline)
+plot(pVAH, "Prev session VAH", color.new(color.aqua, 50), 1, plot.style_stepline)
+plot(pVAL, "Prev session VAL", color.new(color.aqua, 50), 1, plot.style_stepline)
 plot(bZone, "RSI bull zone", color.lime, 2, plot.style_linebr)
 plot(sZone, "RSI bear zone", color.fuchsia, 2, plot.style_linebr)
 
@@ -157,7 +228,7 @@ send(txt) =>
     alert('{"chat_id":"' + chatId + '","parse_mode":"HTML","disable_web_page_preview":true,"text":"' + txt + '"}',
           alert.freq_once_per_bar_close)
 
-ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d) =>
+ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d, rr) =>
     string out = ""
     gradeOk = not onlyA or grade != "BBB"
     rUsd = grade == "BBB" ? riskUsd * 0.5 : riskUsd
@@ -169,7 +240,7 @@ ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d) =>
     else
         out := NL + NL + "<b>" + name + " — " + str.tostring(l, "0.00") + " lots</b>"
              + NL + "   SL <code>" + p2(sl) + "</code> (" + (d == 1 ? "-" : "+") + p2(stop) + ") → -" + usd(l * stop * 100)
-             + NL + "   TP <code>" + p2(tp) + "</code> (" + (d == 1 ? "+" : "-") + p2(stop * tgtR) + ") → +" + usd(l * stop * tgtR * 100)
+             + NL + "   TP <code>" + p2(tp) + "</code> (" + (d == 1 ? "+" : "-") + p2(stop * rr) + ") → +" + usd(l * stop * rr * 100)
     out
 
 // ── Live position (for TP / SL / time-stop messages) ────────────────────
@@ -202,22 +273,24 @@ if barstate.isconfirmed
         int d = 0
         string setup = ""
         float sl = na
-        if longOk and (revLong or contLong or rsiLong)
+        if longOk and (revLong or contLong or rsiLong or vaRejLong)
             d := 1
-            setup := revLong ? "VWAP reversal" : contLong ? "VWAP continuation" : "RSI retest"
-            sl := revLong ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+            setup := revLong ? "VWAP reversal" : contLong ? "VWAP continuation" : rsiLong ? "RSI retest" : "Value-area rejection (VAL)"
+            sl := revLong or (vaRejLong and not contLong and not rsiLong) ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
             if rsiLong and not revLong and not contLong
                 bZone := na
-        else if shortOk and (revShort or contShort or rsiShort)
+        else if shortOk and (revShort or contShort or rsiShort or vaRejShort)
             d := -1
-            setup := revShort ? "VWAP reversal" : contShort ? "VWAP continuation" : "RSI retest"
-            sl := revShort ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+            setup := revShort ? "VWAP reversal" : contShort ? "VWAP continuation" : rsiShort ? "RSI retest" : "Value-area rejection (VAH)"
+            sl := revShort or (vaRejShort and not contShort and not rsiShort) ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
             if rsiShort and not revShort and not contShort
                 sZone := na
         if d != 0
             sl := d == 1 ? math.min(sl, close - atr * 0.3) : math.max(sl, close + atr * 0.3)
             stop = math.abs(close - sl)
-            tp   = d == 1 ? close + stop * tgtR : close - stop * tgtR
+            vpR  = useVPtp ? vpTargetR(d, close, stop) : na
+            tR   = na(vpR) ? tgtR : math.round(vpR, 2)
+            tp   = d == 1 ? close + stop * tR : close - stop * tR
             ref0 = setup == "VWAP continuation" ? close : (d == 1 ? low : high)
             lvl  = math.round(ref0 / lvlStep) * lvlStep
             dAtr = math.abs(ref0 - lvl) / atr
@@ -230,22 +303,30 @@ if barstate.isconfirmed
             msg = icon + " <b>GOLD SIGNAL — Grade " + grade + "</b>" + NL
                  + "<b>" + (d == 1 ? "🟩 BUY" : "🟥 SELL") + " XAUUSD</b> @ market ≈ <b>" + p2(close) + "</b>" + NL
                  + "Setup: " + setup + " · " + sess + NL + NL + "🎫 <b>ORDERS</b>"
-                 + ticket(a1n, a1r, a1g, grade, stop, sl, tp, d)
-                 + ticket(a2n, a2r, a2g, grade, stop, sl, tp, d)
-                 + ticket(a3n, a3r, a3g, grade, stop, sl, tp, d)
-                 + ticket(a4n, a4r, a4g, grade, stop, sl, tp, d)
+                 + ticket(a1n, a1r, a1g, grade, stop, sl, tp, d, tR)
+                 + ticket(a2n, a2r, a2g, grade, stop, sl, tp, d, tR)
+                 + ticket(a3n, a3r, a3g, grade, stop, sl, tp, d, tR)
+                 + ticket(a4n, a4r, a4g, grade, stop, sl, tp, d, tR)
                  + NL + NL + "<i>If your fill differs, keep the distances: SL " + (d == 1 ? "-" : "+") + p2(stop)
-                 + " · TP " + (d == 1 ? "+" : "-") + p2(stop * tgtR) + " (1:" + str.tostring(tgtR) + "). No break-even.</i>"
+                 + " · TP " + (d == 1 ? "+" : "-") + p2(stop * tR) + " (1:" + str.tostring(tR) + (na(vpR) ? "" : ", at a volume-profile level") + "). No break-even.</i>"
                  + NL + NL + "<b>Context</b>" + NL
                  + "Volume " + str.tostring(vIntra, "0.0") + "x the " + sess + " session average" + NL
                  + "Nearest level " + str.tostring(lvl, "#") + " ($" + lvlType(lvl) + "), " + str.tostring(dAtr, "0.00") + " ATR away" + (dAtr <= 0.5 ? " → +1 grade" : "") + NL
                  + "Macro bias " + str.tostring(bias, "+0.00;-0.00") + " (real yields " + str.tostring(ryChg, "+0;-0") + "bp, DXY " + str.tostring(dxyChg, "+0.00;-0.00") + "% over 5d)" + NL
-                 + "Higher TF: " + trendTxt + NL + qLabel
+                 + "Higher TF: " + trendTxt + NL
+                 + "Prev session value area " + p2(pVAL) + " – " + p2(pVAH) + " · POC " + p2(pPOC) + NL + qLabel
             send(msg)
-            pDir := d, pEntry := close, pSL := sl, pTP := tp, pBar := bar_index, tsSent := false, pName := name, pTR := tgtR
+            pDir := d, pEntry := close, pSL := sl, pTP := tp, pBar := bar_index, tsSent := false, pName := name, pTR := tR
             label.new(bar_index, d == 1 ? low : high, (d == 1 ? "BUY " : "SELL ") + grade + "\n" + setup,
                       style = d == 1 ? label.style_label_up : label.style_label_down,
                       color = d == 1 ? color.green : color.red, textcolor = color.white, size = size.small)
+
+// a bar that trades through a naked POC "fills" it
+if barstate.isconfirmed and array.size(nakedArr) > 0
+    for j = array.size(nakedArr) - 1 to 0
+        x = array.get(nakedArr, j)
+        if low <= x and x <= high
+            array.remove(nakedArr, j)
 
 if barstate.islast
     base = math.floor(close / lvlStep) * lvlStep
