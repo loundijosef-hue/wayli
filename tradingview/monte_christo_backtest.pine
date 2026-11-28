@@ -4,7 +4,7 @@
 // Smart break-even modes: fixed R, counter-volume, volume dry-up.
 // Every closed trade is written to Pine Logs:
 //   TRADE;<setup|session|v|b|L|d>;pnl;R;mfeR;counterVol(0/1);dryUp(0/1);entry time
-strategy("MC Backtest v4.1", overlay = true, initial_capital = 25000, currency = currency.USD,
+strategy("MC Backtest v4.2", overlay = true, initial_capital = 25000, currency = currency.USD,
          default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
          slippage = 15, commission_type = strategy.commission.cash_per_order, commission_value = 0,
          process_orders_on_close = true, max_lines_count = 50, margin_long = 5, margin_short = 5)
@@ -32,7 +32,7 @@ grpM = "Exits & break-even"
 slBufAtr  = input.float(0.25, "SL buffer × ATR", step = 0.05, group = grpM)
 targetR   = input.float(3.0,  "Target (R)", step = 0.25, group = grpM)
 riskPct   = input.float(0.5,  "Risk per trade %", step = 0.05, group = grpM)
-beMode    = input.string("Off", "Break-even mode", options = ["Off", "At R", "Counter-volume", "Volume dry-up", "Counter or dry-up", "Lock 1R at 2R", "Counter/dry-up + lock"], group = grpM)
+beMode    = input.string("Risky trades (high vol / Friday)", "Break-even mode", options = ["Risky trades (high vol / Friday)", "Off", "At R", "Counter-volume", "Volume dry-up", "Counter or dry-up", "Lock 1R at 2R", "Counter/dry-up + lock"], group = grpM)
 beArm     = input.float(1.0,  "BE armed after (R)", step = 0.25, group = grpM)
 cvMult    = input.float(2.0,  "Counter-volume bar ≥ (× session)", step = 0.1, group = grpM)
 dryMult   = input.float(0.7,  "Dry-up: volume < (× session)", step = 0.1, group = grpM)
@@ -87,6 +87,8 @@ tgtR    = hasQ ? str.tonumber(array.get(qa, 5)) : targetR
 [vw, upB, loB] = ta.vwap(hlc3, timeframe.change("D"), bandMult)
 rvol = volume / ta.sma(volume, 20)
 atr  = ta.atr(14)
+atrRel = atr / ta.percentile_nearest_rank(atr, 1920, 50)
+isFri  = dayofweek(time + 3 * 3600000, "UTC") == dayofweek.friday
 h    = hour(time, "UTC")
 sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
 
@@ -246,6 +248,8 @@ var float riskUsd = na
 var bool  csSeen = false
 var bool  duSeen = false
 var int   dryCnt = 0
+var bool  riskyE = false
+var float r0 = na
 
 if strategy.position_size == 0 and inWindow and not stressed
     int d = 0
@@ -271,6 +275,8 @@ if strategy.position_size == 0 and inWindow and not stressed
         if (not needLevel or dAtr <= lvlMaxAtr) and qty >= 1
             riskUsd := risk * qty, eP := close, sP := sl, curStop := sl, eBar := bar_index, maxR := 0.0
             csSeen := false, duSeen := false, dryCnt := 0
+            riskyE := (not na(atrRel) and atrRel > 1.2) or isFri
+            r0 := risk
             vpR = useVPtp ? vpTargetR(d, close, risk) : na
             tR  = na(vpR) ? tgtR : vpR
             tP := d == 1 ? close + risk * tR : close - risk * tR
@@ -286,7 +292,7 @@ if strategy.position_size == 0 and inWindow and not stressed
 // ── Management ──────────────────────────────────────────────────────────
 if strategy.position_size != 0 and bar_index > eBar
     dir = strategy.position_size > 0 ? 1 : -1
-    r   = math.abs(eP - sP)
+    r   = r0
     maxR := math.max(maxR, dir == 1 ? (high - eP) / r : (eP - low) / r)
     armed = maxR >= beArm
     counterBar = (dir == 1 ? close < open : close > open) and not na(vIntra) and vIntra >= cvMult
@@ -295,7 +301,8 @@ if strategy.position_size != 0 and bar_index > eBar
         csSeen := true
     if armed and dryCnt >= dryBars
         duSeen := true
-    moveBE = beMode == "At R" ? armed
+    moveBE = beMode == "Risky trades (high vol / Friday)" ? armed and riskyE
+             : beMode == "At R" ? armed
              : beMode == "Counter-volume" ? csSeen
              : beMode == "Volume dry-up" ? duSeen
              : beMode == "Counter or dry-up" or beMode == "Counter/dry-up + lock" ? (csSeen or duSeen) : false

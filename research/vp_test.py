@@ -15,7 +15,8 @@ VARIANTS = {
     "A: skip high vol (reference)": {**BASE, "maxAtrRel": 1.2},
     "B: skip high vol + no Friday (reference)": {**BASE, "maxAtrRel": 1.2, "noFriday": True},
 }
-for at in (1.0, 1.5, 2.0):
+VARIANTS = {"v4.2": {**BASE, "beCrit": ("vol", "fri"), "beAt": 1.0}}
+for at in ():
     VARIANTS[f"BE@{at}R if high vol"] = {**BASE, "beCrit": ("vol",), "beAt": at}
     VARIANTS[f"BE@{at}R if high vol/Friday"] = {**BASE, "beCrit": ("vol", "fri"), "beAt": at}
     VARIANTS[f"BE@{at}R if any risk (vol/4h/NY/Fri)"] = {**BASE, "beCrit": ("vol", "ctr4h", "ny", "fri"), "beAt": at}
@@ -87,4 +88,4 @@ if __name__ == "__main__":
     print(T.groupby(["variant", "year"]).R.agg(n="count", win=lambda x: round((x > 0).mean() * 100), pf=pf, R="sum").round(2).unstack().to_string())
     va = T[T.setup.str.startswith("VA") & T.variant.str.contains("vol 1.5")]
     print(va.groupby(["year", "setup"]).R.agg(n="count", avgR="mean", R="sum").round(2).to_string())
-    T.to_csv("data/streak_trades.csv", index=False)
+    T.to_csv("data/v42_trades.csv", index=False)

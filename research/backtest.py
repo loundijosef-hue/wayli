@@ -201,7 +201,7 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
                 if why == "sl" and abs(exit_px - eP) < 1e-9:
                     why = "be"
                 trades.append(dict(entry=t[eBar], exit=t[i], setup=tag, sess=sess[eBar], dir=pos,
-                                   R=pnl_px / r, pnl=pnl, why=why, vIntra=vI_e, risky=risky))
+                                   R=pnl_px / r, pnl=pnl, why=why, vIntra=vI_e, risky=risky, stop=r, tpR=abs(tP - eP) / r))
                 pos = 0
 
         # ── RSI zones ──
