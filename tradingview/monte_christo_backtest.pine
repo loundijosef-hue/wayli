@@ -4,9 +4,9 @@
 // Smart break-even modes: fixed R, counter-volume, volume dry-up.
 // Every closed trade is written to Pine Logs:
 //   TRADE;<setup|session|v|b|L|d>;pnl;R;mfeR;counterVol(0/1);dryUp(0/1);entry time
-strategy("MC Backtest v4.2", overlay = true, initial_capital = 25000, currency = currency.USD,
+strategy("MC Backtest v4.3", overlay = true, initial_capital = 25000, currency = currency.USD,
          default_qty_type = strategy.fixed, default_qty_value = 1, pyramiding = 0,
-         slippage = 15, commission_type = strategy.commission.cash_per_order, commission_value = 0,
+         slippage = 25, commission_type = strategy.commission.cash_per_order, commission_value = 0,
          process_orders_on_close = true, max_lines_count = 50, margin_long = 5, margin_short = 5)
 
 // ── Inputs ──────────────────────────────────────────────────────────────
@@ -57,6 +57,10 @@ useVA   = input.bool(true,  "Value-area rejection setup", group = grpV)
 vaVol   = input.float(1.5,  "VA rejection: min volume vs session (×)", step = 0.1, group = grpV)
 useVPtp = input.bool(true,  "TP at next profile level when it is 2-5R away", group = grpV)
 vpBin   = input.float(1.0,  "Profile row size ($)", step = 0.5, group = grpV)
+grpX = "v4.3 — sessions / Asian range"
+noAsia     = input.bool(true, "No new trades in the Asian session (21:00–07:00 UTC)", group = grpX)
+useAsiaSwp = input.bool(true, "Asian-range sweep setup", group = grpX)
+asiaVol    = input.float(1.0, "Asian sweep: min volume vs session (×)", step = 0.1, group = grpX)
 
 // ── Seasonal table: [obos, htf, setups, vwapVol, rsiVol, targetR] ───────
 // obos: off | guard | extreme | pullback · htf: off | d50 | d100 | 4h | 4h+d100 · setups: all | vwap | rsi
@@ -91,6 +95,20 @@ atrRel = atr / ta.percentile_nearest_rank(atr, 1920, 50)
 isFri  = dayofweek(time + 3 * 3600000, "UTC") == dayofweek.friday
 h    = hour(time, "UTC")
 sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
+isAsia = sess == "Asia"
+var float curAH = na
+var float curAL = na
+var float aHi = na
+var float aLo = na
+if isAsia and not isAsia[1]
+    curAH := high
+    curAL := low
+else if isAsia
+    curAH := math.max(curAH, high)
+    curAL := math.min(curAL, low)
+if not isAsia and isAsia[1]
+    aHi := curAH
+    aLo := curAL
 
 ryChg  = request.security("FRED:DFII10", "D", (close - close[5])[1], lookahead = barmerge.lookahead_on) * 100
 dxyChg = request.security("TVC:DXY", "D", (close / close[5] - 1)[1], lookahead = barmerge.lookahead_on) * 100
@@ -185,6 +203,9 @@ vpTargetR(int d, float entry, float risk) =>
 vaOk  = useVA and not na(pVAH) and not na(vIntra) and vIntra >= vaVol
 vaRejShort = vaOk and high > pVAH and close < pVAH and close < open
 vaRejLong  = vaOk and low < pVAL and close > pVAL and close > open
+asOk = useAsiaSwp and not isAsia and not na(aHi) and not na(vIntra) and vIntra >= asiaVol
+asSwpShort = asOk and high > aHi and close < aHi and close < open
+asSwpLong  = asOk and low < aLo and close > aLo and close > open
 
 lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
 
@@ -251,20 +272,20 @@ var int   dryCnt = 0
 var bool  riskyE = false
 var float r0 = na
 
-if strategy.position_size == 0 and inWindow and not stressed
+if strategy.position_size == 0 and inWindow and not stressed and not (noAsia and isAsia)
     int d = 0
     float sl = na
     string tag = ""
     longOk  = (not useMacro or bias >= minAlign) and obosL and htfL
     shortOk = (not useMacro or -bias >= minAlign) and obosS and htfS
-    if longOk and (revLong or contLong or rsiLong or vaRejLong)
+    if longOk and (revLong or contLong or rsiLong or vaRejLong or asSwpLong)
         d := 1
-        tag := revLong ? "REV L" : contLong ? "CONT L" : rsiLong ? "RSI L" : "VA L"
-        sl := revLong or tag == "VA L" ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
-    else if shortOk and (revShort or contShort or rsiShort or vaRejShort)
+        tag := revLong ? "REV L" : contLong ? "CONT L" : rsiLong ? "RSI L" : vaRejLong ? "VA L" : "ASIA L"
+        sl := revLong or tag == "VA L" or tag == "ASIA L" ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+    else if shortOk and (revShort or contShort or rsiShort or vaRejShort or asSwpShort)
         d := -1
-        tag := revShort ? "REV S" : contShort ? "CONT S" : rsiShort ? "RSI S" : "VA S"
-        sl := revShort or tag == "VA S" ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+        tag := revShort ? "REV S" : contShort ? "CONT S" : rsiShort ? "RSI S" : vaRejShort ? "VA S" : "ASIA S"
+        sl := revShort or tag == "VA S" or tag == "ASIA S" ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
     if d != 0
         ref  = str.startswith(tag, "CONT") ? close : (d == 1 ? low : high)
         lvl  = math.round(ref / lvlStep) * lvlStep

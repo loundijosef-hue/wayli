@@ -82,6 +82,10 @@ risk:
   max_share_of_buffer: 0.20   # ≥5 straight full losses before a max-loss breach
   max_share_of_daily: 0.40    # ≤ 40% of today's remaining daily room
 
+  # Same signal on every account = ONE bet. Total $ risked per signal across all accounts.
+  # TradingView input "Max total risk per signal" must match (lots are scaled down if above).
+  max_total_risk_usd: 1000
+
   oz_per_lot: 100             # XAUUSD: 1.00 lot = 100 oz → $1 move = $100/lot
   lot_step: 0.01
   min_lot: 0.01
@@ -93,6 +97,9 @@ trade_management:
 
 news:
   blackout_minutes: 10         # no open/close ± this many minutes around high-impact USD news
+
+# Times in Telegram macro briefs (e.g. Africa/Casablanca, Europe/Madrid, Europe/Paris). Signals stay in UTC.
+display_tz: UTC
 
 tradingview:
   alert_expires: 2027-01-27    # Essential plan: alerts expire after max 2 months → renew & update this date

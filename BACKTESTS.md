@@ -195,3 +195,35 @@ Always-follow-4h: +24.6 / +24.5. Targeted BE ≈ v4.1 in 2025, better in 2026; s
 Dukascopy: 2025 117 trades, +17.0R (v4.1 +18.0) · 2026 119 trades, +44.0R (v4.1 +32.9). 48% of trades are flagged risky.
 Typical sizes (1 pip = $0.10): SL median 111 pips (25–75%: 73–175), TP median 342 pips (203–529); R:R 1:3 on 58% of trades, 1:2–1:5 at a volume-profile level otherwise.
 TradingView Jun–Nov 2026 (v4.1 → v4.2): OANDA +17.4 → +18.7% (DD 4.1 → 3.6%) · Pepperstone +9.0 → +8.5% (DD 4.4 → 4.0%) · IC +8.8 → +7.0% (DD 4.6 → 4.2%) · Capital.com +12.0 → +11.9% · FXCM +14.1 → +17.2% (DD 3.6 → 3.2%).
+
+## Day trading: tight SL (same 2–3R) and no-Asia filter (2026-11-28)
+Dukascopy 15m, v4.2 entries + seasonal settings, max hold 2h, stall exit 1h, risky-BE at 1R, $0.30 cost.
+Script: `python -m research.vp_test` → data/daytrade3_trades.csv. Asia = 21:00–07:00 UTC.
+
+| Variant | 2025 R (n, PF) | 2026 R (n, PF) | median SL pips 25/26 |
+|---|---|---|---|
+| v4.2 swing (live) | +17.0 (117, 1.26) | +44.0 (119, 1.67) | 82 / 151 |
+| v4.2 swing, no Asia | +13.3 (66, 1.37) | +5.2 (50, 1.17) | 88 / 174 |
+| Day 2h, normal SL, TP 2R | +9.9 (135, 1.18) | +20.4 (160, 1.34) | 78 / 146 |
+| Day 2h, normal SL, TP 3R | +15.8 (133, 1.29) | +14.7 (157, 1.25) | 78 / 146 |
+| Day 2h, normal SL, no Asia, 2R/3R | +7.5 / +8.3 | 0.0 / −2.5 | 89 / 174 |
+| SL ≤ 30 pips, TP 3R, no Asia | +23.1 (72, 1.57) | **−26.8** (55, 0.45) | 30 / 30 |
+| SL ≤ 50 pips, TP 3R | +19.7 | **−8.7** | 50 / 50 |
+| SL ≤ 0.5 ATR, TP 3R, no Asia | +20.6 | **−21.8** | 23 / 46 |
+| SL ≤ 0.75 ATR, TP 3R, no Asia | +16.5 | −6.0 | 35 / 68 |
+| SL ≤ 0.5–1 ATR, with Asia | −8 … +12 | −27 … +12 | |
+
+Conclusion: tight stops look good in 2025 (calm gold) but break blind in 2026 (volatility ~2x) — stops sit inside
+normal noise. Fixed-pip stops are the worst. Removing Asia removes most of the 2026 profit (Asia = 105/157 trades, +16.6R
+of +20.7R in the day-trading version). Best day-trading option stays: normal structural SL, 2h cap, TP 2R.
+
+## ICT Power of 3 (Asia accumulation → kill-zone sweep → MSS + FVG) (2026-11-28)
+`python -m research.ict` → data/ict_grid.csv. Dukascopy 1m execution (SL first on ambiguous minutes), $0.30 cost,
+max hold 2h, no Asia trading. Asia range 19:00–00:00 NY; kill zones London 02–05 NY, NY 07–10 NY.
+- Textbook (both KZ, FVG-midpoint limit, 2R, no filters): 2024 −14.1R (135 tr) · 2025 −8.3R · 2026 −10.9R. Median SL 60 pips, hold 53 min.
+- Grid 720 combos (zones × entry near/CE/market × 2R/3R × displacement × daily trend × Asia-range size × NY liquidity × BE):
+  only 2 positive in all 3 years; top-10 chosen on 2024+2025 average −0.7R in blind 2026; all-combo average 2026 −3.3R.
+- Only survivors: London KZ, market entry on displacement MSS, with daily 50-SMA trend, 2R: +0.1 / +7.5 / +3.5R (36/32/21 trades) —
+  too few trades and 2 of 720 = consistent with luck.
+- Daily-trend filter helps every family (off −16/−12/−6 → d50 −6/+1/−2) but not enough.
+Also: v4.2's profitable "Asia" trades are 23:00–02:00 UTC (2026: +37R of +44R), i.e. around the Tokyo open.

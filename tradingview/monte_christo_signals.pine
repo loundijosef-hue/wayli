@@ -1,6 +1,10 @@
 //@version=6
 // ─────────────────────────────────────────────────────────────────────────
-//  Monte Christo — LIVE signals v4.2 (v4 + volume profile + break-even on risky trades)  →  straight to Telegram (no server)
+//  Monte Christo — LIVE signals v4.3  →  straight to Telegram (no server)
+//  v4.3 = v4.2 + London/New York only (Asian session = history: range box, levels, sweep setup)
+//         + chart drawings (entry/SL/TP/BE) + rules: STOP rule, total-risk cap, forward test at half size,
+//         spread check, Friday warning, London/NY open messages (prove the alert is alive)
+//  v4.2 = v4 + volume profile + break-even on risky trades
 //  v4 = v3 rules + SEASONAL settings: each quarter uses the settings that worked best in the
 //  same quarter of the previous year (research/seasonal.py → config/quarter_params_YYYY.yaml):
 //    OB/OS guard (1h RSI 70/30), higher-timeframe trend (4h EMA50 / daily SMA 50-100),
@@ -14,7 +18,7 @@
 //  Alert setup: Condition = this script → "Any alert() function call"
 //               Webhook URL = https://api.telegram.org/bot<YOUR_BOT_TOKEN>/sendMessage
 // ─────────────────────────────────────────────────────────────────────────
-indicator("Monte Christo — Gold Signals v4.2", overlay = true, max_labels_count = 200, max_lines_count = 50)
+indicator("Monte Christo — Gold Signals v4.3", overlay = true, max_labels_count = 300, max_lines_count = 400, max_boxes_count = 200)
 
 grpT = "Telegram"
 chatId    = input.string("", "Telegram chat id", group = grpT)
@@ -56,6 +60,18 @@ beAtR   = input.float(1.0,  "Break-even after (R)", step = 0.25, group = grpB)
 volHi   = input.float(1.2,  "High volatility = ATR above (× its 20-day median)", step = 0.1, group = grpB)
 pipSize = input.float(0.10, "1 pip = $ (gold)", step = 0.01, group = grpB)
 vpBin   = input.float(1.0,  "Profile row size ($)", step = 0.5, group = grpV)
+grpX = "v4.3 — sessions, Asian range, rules"
+noAsia     = input.bool(true,  "No new trades in the Asian session (21:00–07:00 UTC)", group = grpX)
+useAsiaSwp = input.bool(true,  "Asian-range sweep setup (half size, grade BBB)", group = grpX)
+asiaVol    = input.float(1.0,  "Asian sweep: min volume vs session (×)", step = 0.1, group = grpX)
+maxTotal   = input.float(1000, "Max total risk per signal, all accounts ($)", group = grpX)
+maxSpread  = input.float(5,    "Skip if your MT5 spread is above (pips)", group = grpX)
+killDD     = input.float(25,   "STOP rule: signal drawdown reaches (R)", group = grpX)
+killPF     = input.float(0.6,  "STOP rule: or profit factor of last 40 signals below", step = 0.05, group = grpX)
+fwdStart   = input.time(timestamp("2026-12-01T00:00:00Z"), "Forward test starts", group = grpX)
+fwdN       = input.int(30,     "Forward test: first N signals at half size", group = grpX)
+openMsgs   = input.bool(true,  "London / New York open messages", group = grpX)
+drawBars   = input.int(24,     "Draw trade boxes for (bars)", group = grpX)
 
 // ── Seasonal table: [obos, htf, setups, vwapVol, rsiVol, targetR] ───────
 // obos: off | guard | extreme | pullback · htf: off | d50 | d100 | 4h | 4h+d100 · setups: all | vwap | rsi
@@ -92,6 +108,44 @@ atrRel = atr / atrMed
 isFri  = dayofweek(time + 3 * 3600000, "UTC") == dayofweek.friday   // trading day (Sunday evening = Monday)
 h    = hour(time, "UTC")
 sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "NewYork"
+isAsia = sess == "Asia"
+
+// ── Asian range (accumulation) + previous-session range ─────────────────
+var float curAH = na
+var float curAL = na
+var float aHi = na
+var float aLo = na
+var box   aBox = na
+var float sHi = na
+var float sLo = na
+var float lonHi = na
+var float lonLo = na
+newSess = sess != sess[1]
+if newSess
+    if sess[1] == "London"
+        lonHi := sHi
+        lonLo := sLo
+    sHi := high
+    sLo := low
+else
+    sHi := math.max(sHi, high)
+    sLo := math.min(sLo, low)
+if isAsia and not isAsia[1]
+    curAH := high
+    curAL := low
+    aBox := box.new(bar_index, high, bar_index, low, border_color = color.new(color.purple, 40),
+                    bgcolor = color.new(color.purple, 88), text = "Asian range", text_size = size.small,
+                    text_color = color.new(color.purple, 20), text_halign = text.align_left, text_valign = text.align_top)
+else if isAsia
+    curAH := math.max(curAH, high)
+    curAL := math.min(curAL, low)
+    if not na(aBox)
+        box.set_right(aBox, bar_index)
+        box.set_top(aBox, curAH)
+        box.set_bottom(aBox, curAL)
+if not isAsia and isAsia[1]
+    aHi := curAH
+    aLo := curAL
 
 ryChg  = request.security("FRED:DFII10", "D", (close - close[5])[1], lookahead = barmerge.lookahead_on) * 100
 dxyChg = request.security("TVC:DXY", "D", (close / close[5] - 1)[1], lookahead = barmerge.lookahead_on) * 100
@@ -175,6 +229,9 @@ vpTargetR(int d, float entry, float risk) =>
 vaOk  = useVA and not na(pVAH) and not na(vIntra) and vIntra >= vaVol
 vaRejShort = vaOk and high > pVAH and close < pVAH and close < open
 vaRejLong  = vaOk and low < pVAL and close > pVAL and close > open
+asOk = useAsiaSwp and not isAsia and not na(aHi) and not na(vIntra) and vIntra >= asiaVol
+asSwpShort = asOk and high > aHi and close < aHi and close < open      // Asian high swept, rejected
+asSwpLong  = asOk and low < aLo and close > aLo and close > open       // Asian low swept, rejected
 
 lvlType(p) => p % 100 == 0 ? "100" : p % 50 == 0 ? "50" : "25"
 
@@ -224,6 +281,9 @@ plot(loB, "Lower σ", color.new(color.green, 40))
 plot(pPOC, "Prev session POC", color.new(color.yellow, 20), 2, plot.style_stepline)
 plot(pVAH, "Prev session VAH", color.new(color.aqua, 50), 1, plot.style_stepline)
 plot(pVAL, "Prev session VAL", color.new(color.aqua, 50), 1, plot.style_stepline)
+plot(isAsia ? na : aHi, "Asian high", color.new(color.purple, 20), 1, plot.style_linebr)
+plot(isAsia ? na : aLo, "Asian low", color.new(color.purple, 20), 1, plot.style_linebr)
+bgcolor(isAsia and noAsia ? color.new(color.gray, 93) : na, title = "Asian session (no trades)")
 plot(bZone, "RSI bull zone", color.lime, 2, plot.style_linebr)
 plot(sZone, "RSI bear zone", color.fuchsia, 2, plot.style_linebr)
 
@@ -237,13 +297,16 @@ send(txt) =>
     alert('{"chat_id":"' + chatId + '","parse_mode":"HTML","disable_web_page_preview":true,"text":"' + txt + '"}',
           alert.freq_once_per_bar_close)
 
-ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d, rr) =>
+baseRisk(riskUsd, onlyA, grade) => (onlyA and grade == "BBB") ? 0.0 : grade == "BBB" ? riskUsd * 0.5 : riskUsd
+ticket(name, riskUsd, onlyA, grade, stop, sl, tp, d, rr, mult, paper) =>
     string out = ""
     gradeOk = not onlyA or grade != "BBB"
-    rUsd = grade == "BBB" ? riskUsd * 0.5 : riskUsd
+    rUsd = baseRisk(riskUsd, onlyA, grade) * mult
     l = lots(rUsd, stop)
     if not gradeOk
         out := NL + "▫️ " + name + ": skip (takes grade A+ only)"
+    else if paper
+        out := NL + "▫️ " + name + ": PAPER ONLY (stop rule active) — would be " + str.tostring(l, "0.00") + " lots"
     else if l < 0.01
         out := NL + "▫️ " + name + ": skip (stop too wide)"
     else
@@ -264,42 +327,82 @@ var float  pTR = na
 var float  pR = na
 var bool   pRisky = false
 var bool   beSent = false
+var float  pMaxR = 0.0
+var bool   pAsia = false
+// signal track record (R) → STOP rule
+var float  eqR = 0.0
+var float  peakR = 0.0
+var array<float> lastR = array.new_float()
+var bool   stopOn = false
+var int    fwdCount = 0
+pf40() =>
+    float w = 0.0
+    float l = 0.0
+    if array.size(lastR) > 0
+        for x in lastR
+            if x > 0
+                w += x
+            else
+                l -= x
+    l > 0 ? w / l : na
 
 if barstate.isconfirmed
     if pDir != 0
         r = pR
         moveR = pDir == 1 ? (high - pEntry) / r : (pEntry - low) / r
+        pMaxR := math.max(pMaxR, moveR)
+        float cR = na
+        string cMsg = ""
         if (pDir == 1 and low <= pSL) or (pDir == -1 and high >= pSL)
-            send(beSent ? "➖ <b>Break-even stop hit (0R)</b> — " + pName + NL + "No loss. Next: /balance with your new balances."
-                        : "❌ <b>SL hit</b> — " + pName + NL + "Next: /balance with your new balances.")
-            pDir := 0
+            cR := beSent ? 0.0 : -1.0
+            cMsg := (beSent ? "➖ <b>Break-even stop hit (0R)</b> — " + pName + NL + "No loss."
+                             : "❌ <b>SL hit (−1R)</b> — " + pName) + NL + "Next: /balance with your new balances."
         else if (pDir == 1 and high >= pTP) or (pDir == -1 and low <= pTP)
-            send("✅ <b>TP hit +" + str.tostring(pTR) + "R</b> — " + pName + NL + "Next: /balance with your new balances.")
+            cR := pTR
+            cMsg := "✅ <b>TP hit +" + str.tostring(pTR) + "R</b> — " + pName + NL + "Next: /balance with your new balances."
+        else if bar_index - pBar >= tsBars and pMaxR < 0.5
+            cR := pDir == 1 ? (close - pEntry) / r : (pEntry - close) / r
+            cMsg := "⏱ <b>TIME STOP — CLOSE THIS TRADE NOW</b> — " + pName + NL + "Not even +0.5R after " + str.tostring(tsBars) + " bars (" + str.tostring(tsBars / 4) + "h). Close at market (now ≈ " + str.tostring(cR, "+0.0;-0.0") + "R)."
+        if not na(cR)
+            // track record → STOP rule
+            eqR += cR
+            peakR := math.max(peakR, eqR)
+            array.push(lastR, cR)
+            if array.size(lastR) > 40
+                array.shift(lastR)
+            pfC = pf40()
+            ddC = peakR - eqR
+            bad = ddC >= killDD or (array.size(lastR) >= 40 and not na(pfC) and pfC < killPF)
+            if bad and not stopOn
+                stopOn := true
+                cMsg += NL + NL + "🛑 <b>STOP RULE TRIGGERED</b>" + NL + "Signal drawdown " + str.tostring(ddC, "0.0") + "R · PF of last 40 signals " + str.tostring(pfC, "0.00")
+                     + NL + "Worse than 95% of the backtest simulations. From now on signals are PAPER ONLY (no lots) until the drawdown halves. Review before trading again."
+            else if stopOn and ddC <= killDD * 0.5 and (na(pfC) or pfC >= killPF)
+                stopOn := false
+                cMsg += NL + NL + "✅ <b>Stop rule lifted</b> — signal drawdown back to " + str.tostring(ddC, "0.0") + "R. Normal lots again."
+            send(cMsg)
             pDir := 0
-        else if not tsSent and bar_index - pBar >= tsBars and moveR < 0.5
-            send("⏱ <b>Time stop</b> — " + pName + NL + "Not even +0.5R after " + str.tostring(tsBars) + " bars: close it manually.")
-            tsSent := true
         else if pRisky and not beSent and moveR >= beAtR
             send("🔒 <b>MOVE SL TO BREAK-EVEN NOW</b> — " + pName + NL + "Price reached +" + str.tostring(beAtR) + "R. On every account: SL → <code>" + p2(pEntry) + "</code> (your entry). TP unchanged.")
             beSent := true
             pSL := pEntry
 
-    if pDir == 0 and not stressed
+    if pDir == 0 and not stressed and not (noAsia and isAsia)
         longOk  = (not useMacro or bias >= -0.15) and obosL and htfL
         shortOk = (not useMacro or -bias >= -0.15) and obosS and htfS
         int d = 0
         string setup = ""
         float sl = na
-        if longOk and (revLong or contLong or rsiLong or vaRejLong)
+        if longOk and (revLong or contLong or rsiLong or vaRejLong or asSwpLong)
             d := 1
-            setup := revLong ? "VWAP reversal" : contLong ? "VWAP continuation" : rsiLong ? "RSI retest" : "Value-area rejection (VAL)"
-            sl := revLong or (vaRejLong and not contLong and not rsiLong) ? low - atr * slBufAtr : contLong ? math.min(low, vw) - atr * slBufAtr : math.min(low, bZoneLo) - atr * slBufAtr
+            setup := revLong ? "VWAP reversal" : contLong ? "VWAP continuation" : rsiLong ? "RSI retest" : vaRejLong ? "Value-area rejection (VAL)" : "Asian-range sweep (low taken)"
+            sl := contLong ? math.min(low, vw) - atr * slBufAtr : (rsiLong and not revLong) ? math.min(low, bZoneLo) - atr * slBufAtr : low - atr * slBufAtr
             if rsiLong and not revLong and not contLong
                 bZone := na
-        else if shortOk and (revShort or contShort or rsiShort or vaRejShort)
+        else if shortOk and (revShort or contShort or rsiShort or vaRejShort or asSwpShort)
             d := -1
-            setup := revShort ? "VWAP reversal" : contShort ? "VWAP continuation" : rsiShort ? "RSI retest" : "Value-area rejection (VAH)"
-            sl := revShort or (vaRejShort and not contShort and not rsiShort) ? high + atr * slBufAtr : contShort ? math.max(high, vw) + atr * slBufAtr : math.max(high, sZoneHi) + atr * slBufAtr
+            setup := revShort ? "VWAP reversal" : contShort ? "VWAP continuation" : rsiShort ? "RSI retest" : vaRejShort ? "Value-area rejection (VAH)" : "Asian-range sweep (high taken)"
+            sl := (contShort and not revShort) ? math.max(high, vw) + atr * slBufAtr : (rsiShort and not revShort) ? math.max(high, sZoneHi) + atr * slBufAtr : high + atr * slBufAtr
             if rsiShort and not revShort and not contShort
                 sZone := na
         if d != 0
@@ -318,19 +421,38 @@ if barstate.isconfirmed
             align = bias * d
             gi = align >= 0.5 ? 3 : align >= 0.3 ? 2 : align >= 0.1 ? 1 : 0
             gi := math.min(3, gi + (dAtr <= 0.5 ? 1 : 0))
+            isSwp = str.startswith(setup, "Asian")
+            gi := isSwp ? 0 : gi                                   // Asian sweep: always BBB (half size, small accounts)
             grade = gi == 3 ? "AAA" : gi == 2 ? "AA" : gi == 1 ? "A" : "BBB"
             icon = gi >= 2 ? "🟢" : gi == 1 ? "🟡" : "🟠"
+            // sizing rules: forward test (half size) · total-risk cap · STOP rule (paper only)
+            if time >= fwdStart
+                fwdCount += 1
+            fwdHalf = time >= fwdStart and fwdCount <= fwdN
+            tot = baseRisk(a1r, a1g, grade) + baseRisk(a2r, a2g, grade) + baseRisk(a3r, a3g, grade) + baseRisk(a4r, a4g, grade)
+            capM = tot * (fwdHalf ? 0.5 : 1.0) > maxTotal and tot > 0 ? maxTotal / (tot * (fwdHalf ? 0.5 : 1.0)) : 1.0
+            mult = capM * (fwdHalf ? 0.5 : 1.0)
+            paper = stopOn
+            pfNow = pf40()
+            ddNow = peakR - eqR
+            isLateFri = isFri and h >= 14 and h < 21
             name = (d == 1 ? "BUY" : "SELL") + " " + p2(close) + " (" + setup + ")"
-            msg = icon + " <b>GOLD SIGNAL — Grade " + grade + "</b>" + NL
+            msg = (paper ? "⛔ <b>STOP RULE ACTIVE — PAPER ONLY, DO NOT TRADE</b>" + NL : "")
+                 + icon + " <b>GOLD SIGNAL — Grade " + grade + "</b>" + (isSwp ? " (Asian sweep — lower grade, your call)" : "") + NL
                  + "<b>" + (d == 1 ? "🟩 BUY" : "🟥 SELL") + " XAUUSD</b> @ market ≈ <b>" + p2(close) + "</b>" + NL
                  + "Setup: " + setup + " · " + sess + NL
                  + "SL " + pips(stop) + " pips · TP " + pips(stop * tR) + " pips · <b>R:R 1:" + str.tostring(tR, "0.0#") + "</b>" + (na(vpR) ? "" : " (TP at a volume-profile level)") + NL
                  + (risky ? "⚠️ <b>RISKY TRADE</b> (" + riskWhy + "): when price reaches <code>" + p2(beLvl) + "</code> (+" + str.tostring(beAtR) + "R) move SL to break-even <code>" + p2(close) + "</code>. I'll also message you." + NL : "")
-                 + NL + "🎫 <b>ORDERS</b>"
-                 + ticket(a1n, a1r, a1g, grade, stop, sl, tp, d, tR)
-                 + ticket(a2n, a2r, a2g, grade, stop, sl, tp, d, tR)
-                 + ticket(a3n, a3r, a3g, grade, stop, sl, tp, d, tR)
-                 + ticket(a4n, a4r, a4g, grade, stop, sl, tp, d, tR)
+                 + (isLateFri ? "⚠️ <b>Friday</b>: market closes 21:00 UTC. If your FundingPips account does not allow weekend holding, close before then." + NL : "")
+                 + "📏 Check your MT5 spread: <b>skip if above " + str.tostring(maxSpread, "#") + " pips</b> (backtest assumes ≤ " + str.tostring(maxSpread, "#") + ")." + NL
+                 + "👀 Open the chart: entry / SL / TP are drawn. Your call — take it only if the chart agrees." + NL
+                 + NL + "🎫 <b>ORDERS</b>" + (fwdHalf ? " 🧪 forward test " + str.tostring(fwdCount) + "/" + str.tostring(fwdN) + ": half size" : "")
+                 + (capM < 1 ? " · scaled to the $" + str.tostring(maxTotal, "#") + " total-risk cap" : "")
+                 + ticket(a1n, a1r, a1g, grade, stop, sl, tp, d, tR, mult, paper)
+                 + ticket(a2n, a2r, a2g, grade, stop, sl, tp, d, tR, mult, paper)
+                 + ticket(a3n, a3r, a3g, grade, stop, sl, tp, d, tR, mult, paper)
+                 + ticket(a4n, a4r, a4g, grade, stop, sl, tp, d, tR, mult, paper)
+                 + NL + "Total risk this signal: <b>" + usd(paper ? 0 : tot * mult) + "</b> (all accounts together = one bet)"
                  + NL + NL + "<i>If your fill differs, keep the distances: SL " + pips(stop) + " pips · TP " + pips(stop * tR) + " pips (1 pip = $" + str.tostring(pipSize) + "). "
                  + (risky ? "Break-even at +" + str.tostring(beAtR) + "R only (risky trade).</i>" : "No break-even on this trade.</i>")
                  + NL + NL + "<b>Context</b>" + NL
@@ -338,9 +460,22 @@ if barstate.isconfirmed
                  + "Nearest level " + str.tostring(lvl, "#") + " ($" + lvlType(lvl) + "), " + str.tostring(dAtr, "0.00") + " ATR away" + (dAtr <= 0.5 ? " → +1 grade" : "") + NL
                  + "Macro bias " + str.tostring(bias, "+0.00;-0.00") + " (real yields " + str.tostring(ryChg, "+0;-0") + "bp, DXY " + str.tostring(dxyChg, "+0.00;-0.00") + "% over 5d)" + NL
                  + "Higher TF: " + trendTxt + NL
-                 + "Prev session value area " + p2(pVAL) + " – " + p2(pVAH) + " · POC " + p2(pPOC) + NL + qLabel
+                 + "Prev session value area " + p2(pVAL) + " – " + p2(pVAH) + " · POC " + p2(pPOC) + NL
+                 + "Asian range " + p2(aLo) + " – " + p2(aHi) + " (" + pips(aHi - aLo) + " pips)" + NL
+                 + "System: last " + str.tostring(array.size(lastR)) + " signals PF " + (na(pfNow) ? "—" : str.tostring(pfNow, "0.00")) + " · drawdown " + str.tostring(ddNow, "0.0") + "R (STOP at " + str.tostring(killDD, "#") + "R)" + NL + qLabel
             send(msg)
-            pDir := d, pEntry := close, pSL := sl, pTP := tp, pBar := bar_index, tsSent := false, pName := name, pTR := tR, pR := stop, pRisky := risky, beSent := false
+            pDir := d, pEntry := close, pSL := sl, pTP := tp, pBar := bar_index, tsSent := false, pName := name, pTR := tR, pR := stop, pRisky := risky, beSent := false, pMaxR := 0.0
+            // ── chart drawing: where to take the trade ──
+            x2 = bar_index + drawBars
+            box.new(bar_index, d == 1 ? close : sl, x2, d == 1 ? sl : close, border_color = color.new(color.red, 30), bgcolor = color.new(color.red, 82))
+            box.new(bar_index, d == 1 ? tp : close, x2, d == 1 ? close : tp, border_color = color.new(color.green, 30), bgcolor = color.new(color.green, 82))
+            line.new(bar_index, close, x2, close, color = color.white, width = 2)
+            label.new(x2, close, (d == 1 ? "BUY " : "SELL ") + p2(close) + "  ·  " + grade + (paper ? " · PAPER" : ""), style = label.style_label_left, color = color.new(color.gray, 10), textcolor = color.white, size = size.small)
+            label.new(x2, sl, "SL " + p2(sl) + " · " + pips(stop) + " pips", style = label.style_label_left, color = color.new(color.red, 10), textcolor = color.white, size = size.small)
+            label.new(x2, tp, "TP " + p2(tp) + " · " + pips(stop * tR) + " pips · 1:" + str.tostring(tR, "0.0#"), style = label.style_label_left, color = color.new(color.green, 10), textcolor = color.white, size = size.small)
+            if risky
+                line.new(bar_index, beLvl, x2, beLvl, color = color.orange, style = line.style_dashed)
+                label.new(x2, beLvl, "move SL to BE here", style = label.style_label_left, color = color.new(color.orange, 20), textcolor = color.black, size = size.tiny)
             label.new(bar_index, d == 1 ? low : high, (d == 1 ? "BUY " : "SELL ") + grade + "\n" + setup,
                       style = d == 1 ? label.style_label_up : label.style_label_down,
                       color = d == 1 ? color.green : color.red, textcolor = color.white, size = size.small)
@@ -360,10 +495,33 @@ if barstate.islast
         line.new(bar_index - 200, p, bar_index + 20, p,
                  color = t == "100" ? color.blue : t == "50" ? color.new(color.blue, 40) : color.new(color.gray, 60),
                  width = t == "100" ? 2 : 1, style = t == "25" ? line.style_dotted : line.style_solid)
+// ── London / New York open messages (also prove the alert is alive) ──
+if barstate.isconfirmed and openMsgs and newSess and sess != "Asia" and dayofweek(time, "UTC") != dayofweek.saturday and dayofweek(time, "UTC") != dayofweek.sunday
+    isLon = sess == "London"
+    sides = "Longs " + (htfL and obosL ? "✅ allowed" : "⛔ off") + " · Shorts " + (htfS and obosS ? "✅ allowed" : "⛔ off")
+    pfO = pf40()
+    om = (isLon ? "🌅 <b>LONDON OPEN</b>" : "🗽 <b>NEW YORK OPEN</b>") + " — gold " + p2(close) + NL
+         + (stressed ? "⛔ GVZ stress: no signals today" : stopOn ? "⛔ STOP rule active: signals are paper only" : "✅ Signals active (" + sess + " session)") + NL + NL
+         + "<b>Asian range</b> (accumulation): " + p2(aLo) + " – " + p2(aHi) + " (" + pips(aHi - aLo) + " pips)" + NL
+         + (isLon ? "" : "<b>London range</b>: " + p2(lonLo) + " – " + p2(lonHi) + " (" + pips(lonHi - lonLo) + " pips)" + NL)
+         + "Watch: a sweep of the Asian " + (close > (aHi + aLo) / 2 ? "high " + p2(aHi) : "low " + p2(aLo)) + " rejected on volume = possible setup" + NL
+         + "Prev session value area " + p2(pVAL) + " – " + p2(pVAH) + " · POC " + p2(pPOC) + NL
+         + "VWAP " + p2(vw) + " · bands " + p2(loB) + " / " + p2(upB) + NL + NL
+         + "Macro bias " + str.tostring(bias, "+0.00;-0.00") + " · " + trendTxt + NL
+         + sides + NL
+         + "System: PF last " + str.tostring(array.size(lastR)) + " signals " + (na(pfO) ? "—" : str.tostring(pfO, "0.00")) + " · drawdown " + str.tostring(peakR - eqR, "0.0") + "R / STOP at " + str.tostring(killDD, "#") + "R" + NL
+         + "<i>Daily news reminder comes from the bot every evening.</i>"
+    send(om)
+
 // status: is today blocked by GVZ stress?
-var table tb = table.new(position.top_right, 1, 2)
+var table tb = table.new(position.top_right, 1, 4)
 if barstate.islast
     table.cell(tb, 0, 0, stressed ? "GVZ stress: signals paused" : "Signals active · bias " + str.tostring(bias, "+0.00;-0.00"),
                bgcolor = stressed ? color.new(color.red, 70) : color.new(color.green, 70), text_size = size.small)
     table.cell(tb, 0, 1, qLabel + " · longs " + (htfL and obosL ? "on" : "off") + " / shorts " + (htfS and obosS ? "on" : "off"),
                bgcolor = color.new(color.gray, 80), text_size = size.small)
+    table.cell(tb, 0, 2, (isAsia and noAsia ? "Asian session: no trades (building the range)" : "Asian range " + p2(aLo) + " – " + p2(aHi)),
+               bgcolor = color.new(color.purple, 80), text_size = size.small)
+    pfT = pf40()
+    table.cell(tb, 0, 3, (stopOn ? "⛔ STOP RULE ACTIVE · " : "") + "signals R " + str.tostring(eqR, "+0.0;-0.0") + " · DD " + str.tostring(peakR - eqR, "0.0") + "R · PF(40) " + (na(pfT) ? "—" : str.tostring(pfT, "0.00")),
+               bgcolor = stopOn ? color.new(color.red, 70) : color.new(color.gray, 80), text_size = size.small)

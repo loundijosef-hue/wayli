@@ -10,18 +10,17 @@ from research.dukascopy import load_1m
 from research.profile import session_profiles, attach_levels
 
 BASE = dict(vpSetups=True, vpVol=1.5, vpRejOnly=True, vpTarget=True)   # v4.1
-VARIANTS = {
-    "v4.1 (no BE)": BASE,
-    "A: skip high vol (reference)": {**BASE, "maxAtrRel": 1.2},
-    "B: skip high vol + no Friday (reference)": {**BASE, "maxAtrRel": 1.2, "noFriday": True},
-}
-VARIANTS = {"v4.2": {**BASE, "beCrit": ("vol", "fri"), "beAt": 1.0}}
-for at in ():
-    VARIANTS[f"BE@{at}R if high vol"] = {**BASE, "beCrit": ("vol",), "beAt": at}
-    VARIANTS[f"BE@{at}R if high vol/Friday"] = {**BASE, "beCrit": ("vol", "fri"), "beAt": at}
-    VARIANTS[f"BE@{at}R if any risk (vol/4h/NY/Fri)"] = {**BASE, "beCrit": ("vol", "ctr4h", "ny", "fri"), "beAt": at}
-    VARIANTS[f"BE@{at}R on every trade"] = {**BASE, "beCrit": ("all",), "beAt": at}
-
+V42 = {**BASE, "beCrit": ("vol", "fri"), "beAt": 1.0}
+VARIANTS = {"v4.2 (swing, reference)": V42}
+SL_CAPS = {"normal SL": {}, "SL<=1ATR": {"maxSlAtr": 1.0}, "SL<=0.75ATR": {"maxSlAtr": 0.75},
+           "SL<=0.5ATR": {"maxSlAtr": 0.5}, "SL<=50pips": {"maxSlUsd": 5.0}, "SL<=30pips": {"maxSlUsd": 3.0}}
+for sl, slkw in SL_CAPS.items():
+    for tg in (2.0, 3.0):
+        for asia in (True, False):
+            VARIANTS[f"{sl} | TP {tg:g}R | {'with' if asia else 'NO'} Asia"] = {
+                **V42, **slkw, "targetR": tg, "maxBars": 8, "tsBars": 4, "beAt": 1.0,
+                "vpTargetMin": 2.0, "vpTargetMax": tg, "skipSess": () if asia else ("Asia",)}
+VARIANTS["v4.2 swing | NO Asia"] = {**V42, "skipSess": ("Asia",)}
 
 def build():
     b = pd.read_pickle("data/seasonal_bars.pkl")
@@ -51,8 +50,10 @@ def one(job):
     y, k = int(q[:4]), int(q[-1])
     a = pd.Timestamp(year=y, month=3 * k - 2, day=1, tz="UTC")
     b = b[(b.index >= a - pd.Timedelta(days=3)) & (b.index < a + pd.DateOffset(months=3))]
-    p = P(minVIntra=vv, rsiMinV=rv, targetR=tg, spread=0.30, allow=f"{o}|{h}|",
-          useRsi=s in ("all", "rsi"), useVwap=s in ("all", "vwap"), **VARIANTS[vname])
+    kw = dict(minVIntra=vv, rsiMinV=rv, targetR=tg, spread=0.30, allow=f"{o}|{h}|",
+              useRsi=s in ("all", "rsi"), useVwap=s in ("all", "vwap"))
+    kw.update(VARIANTS[vname])
+    p = P(**kw)
     tr = run(b, p)
     if not tr.empty:
         tr = tr[(tr.entry >= a)]
@@ -86,6 +87,4 @@ if __name__ == "__main__":
     T["year"] = T.q.str[:4]
     pf = lambda x: round(x[x > 0].sum() / -x[x < 0].sum(), 2) if (x < 0).any() else np.inf
     print(T.groupby(["variant", "year"]).R.agg(n="count", win=lambda x: round((x > 0).mean() * 100), pf=pf, R="sum").round(2).unstack().to_string())
-    va = T[T.setup.str.startswith("VA") & T.variant.str.contains("vol 1.5")]
-    print(va.groupby(["year", "setup"]).R.agg(n="count", avgR="mean", R="sum").round(2).to_string())
-    T.to_csv("data/v42_trades.csv", index=False)
+    T.to_csv("data/daytrade3_trades.csv", index=False)

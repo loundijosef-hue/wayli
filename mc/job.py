@@ -4,6 +4,8 @@
 • Briefings before London (06:45 UTC) and New York (12:45 UTC)
 • Warning ~15 min before high-impact USD news, auto-score 20 min after
 • Tells you when an account's $ risk changed → update the TradingView input
+• Sunday: week-ahead macro brief · Mon–Thu evening: tomorrow's news + today's reactions
+  (mc/macro.py, history in state/macro_history.json links each release to the previous ones)
 State lives in state/*.json and is committed back to the repo by the workflow.
 """
 import json
@@ -14,7 +16,7 @@ from pathlib import Path
 
 import httpx
 
-from . import news, journal, telegram, risk
+from . import news, journal, telegram, risk, macro
 from .config import ROOT, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, load_config, BALANCES_PATH
 from .context import build_context
 
@@ -53,16 +55,22 @@ def account_risk_usd(acc: dict, policy: dict) -> float:
 
 def accounts_text(cfg) -> str:
     lines = ["📒 <b>Accounts</b>"]
+    total = sum(account_risk_usd(a, cfg["risk"]) for a in cfg["accounts"])
+    cap = cfg["risk"].get("max_total_risk_usd")
     for a in cfg["accounts"]:
         st = risk.account_status(a, cfg["risk"])
         lines.append(f"<b>{a['id']}</b> ({a.get('role', '')}) balance ${a['balance']:,.0f} "
                      f"({(a['balance'] / a['size'] - 1) * 100:+.1f}%) · room ${st.buffer:,.0f} · "
                      f"risk/trade <b>${account_risk_usd(a, cfg['risk'])}</b>"
                      + (" · ⚠️ 3% below peak (half risk)" if st.braked else ""))
+    lines.append(f"\nSame signal on all accounts = one bet: total ${total:,.0f}"
+                 + (f" (cap ${cap:,.0f} — TradingView scales lots down if above)" if cap else ""))
     return "\n".join(lines)
 
 
 HELP = ("🤖 <b>Commands</b> (answered within ~10 min)\n"
+        "/week — this week's macro calendar for gold\n"
+        "/tomorrow — tomorrow's news\n"
         "/balance 25K 25150 — set an account balance\n"
         "/accounts — balances, room left, $ risk per trade\n"
         "/report — gold market report now\n"
@@ -101,6 +109,13 @@ def handle_commands(state: dict, cfg: dict) -> bool:
         elif text.startswith("/report"):
             from .scheduler import format_report
             telegram.send(format_report(build_context(), "Gold market report"))
+        elif text.startswith("/week") or text.startswith("/tomorrow"):
+            ev = news.fetch_calendar()
+            hist = load_json(macro.HIST, {})
+            now = datetime.now(timezone.utc)
+            f = macro.weekly_brief if text.startswith("/week") else macro.tomorrow_brief
+            for part in macro.split(f(ev, hist, now, macro.tz_of(cfg))):
+                telegram.send(part)
         elif text.startswith("/help") or text.startswith("/start"):
             telegram.send(HELP)
     if changed:
@@ -151,8 +166,18 @@ def run():
     except Exception:
         traceback.print_exc()
 
+    hist = load_json(macro.HIST, {})
+    for sc in state.get("news_scores", []):          # seed the history with already-scored releases
+        if not any(r["date"] == sc["ts"] and "score" in r for r in hist.get(sc["title"], [])):
+            macro.set_reaction(hist, sc["title"], sc["ts"], sc["score"])
+    events = []
     try:
-        for e in news.high_impact(news.fetch_calendar()):
+        events = news.fetch_calendar()
+        macro.update_history(hist, [e for e in events if e in macro.relevant(events)], now)
+    except Exception:
+        traceback.print_exc()
+    try:
+        for e in news.high_impact(events):
             k = f"{e['dt'].isoformat()}|{e['title']}"
             mins = (e["dt"] - now).total_seconds() / 60
             if 0 < mins <= 25 and once(state, "warn" + k):
@@ -163,13 +188,41 @@ def run():
                 r = news.market_reaction_score(e)
                 if r and once(state, "score" + k):
                     journal.add_news_score(e["dt"].isoformat(), e["title"], r["score"], r["weight"], "dxy_reaction")
-                    hist = state.setdefault("news_scores", [])
-                    hist.append({"ts": e["dt"].isoformat(), "title": e["title"], "score": r["score"], "weight": r["weight"]})
-                    state["news_scores"] = hist[-40:]
+                    macro.set_reaction(hist, e["title"], e["dt"].isoformat(), r["score"], r["dxy_reaction_pct"])
+                    hist_s = state.setdefault("news_scores", [])
+                    hist_s.append({"ts": e["dt"].isoformat(), "title": e["title"], "score": r["score"], "weight": r["weight"]})
+                    state["news_scores"] = hist_s[-40:]
                     word = {1: "🟢 +1 bullish gold", -1: "🔴 −1 bearish gold", 0: "⚪ 0 neutral"}[r["score"]]
                     telegram.send(f"📰 <b>{e['title']}</b> scored {word}\nDXY moved {r['dxy_reaction_pct']:+.2f}% in 15 min")
     except Exception:
         traceback.print_exc()
+
+    # ── macro briefs ──
+    try:
+        tz = macro.tz_of(cfg)
+        week_key = f"weekly{(now + timedelta(days=1)).isocalendar()[0]}-{(now + timedelta(days=1)).isocalendar()[1]}"
+        upcoming = [e for e in events if e["dt"] > now]
+        feed_rolled = bool(upcoming) and max(e["dt"] for e in events) > now + timedelta(days=3)
+        sunday = now.weekday() == 6 and now.hour >= 17
+        monday_fallback = now.weekday() == 0 and now.hour < 10
+        if (sunday or monday_fallback) and feed_rolled and week_key not in state["sent"]:
+            ctx = ctx or build_context()
+            for part in macro.split(macro.weekly_brief(events, hist, now, tz, ctx)):
+                telegram.send(part)
+            once(state, week_key)
+        if now.weekday() in (0, 1, 2, 3) and now.hour >= 18 and once(state, f"tomorrow{now:%Y%m%d}"):
+            ctx = ctx or build_context()
+            txt = macro.tomorrow_brief(events, hist, now, tz, ctx)
+            exp = cfg.get("tradingview", {}).get("alert_expires")
+            if exp:
+                days = (datetime.fromisoformat(str(exp)).date() - now.date()).days
+                txt += f"\n\n✅ <b>System check</b>: job running · TradingView alert expires in {days} days ({exp})" \
+                       "\nYou should also get the 🌅 London-open and 🗽 New-York-open messages from TradingView every weekday — if they stop, the alert is dead."
+            for part in macro.split(txt):
+                telegram.send(part)
+    except Exception:
+        traceback.print_exc()
+    save_json(macro.HIST, hist)
 
     try:
         exp = cfg.get("tradingview", {}).get("alert_expires")
@@ -177,7 +230,7 @@ def run():
             days = (datetime.fromisoformat(str(exp)).date() - now.date()).days
             if days in (5, 2, 0) and now.hour >= 8 and once(state, f"tvexp{exp}{days}"):
                 telegram.send(f"⏰ <b>TradingView alert expires {'TODAY' if days == 0 else f'in {days} days'}</b> ({exp})\n"
-                              "TradingView → Alerts → Monte Christo — Gold Signals v4.2 → ⋯ → Restart / edit expiration.\n"
+                              "TradingView → Alerts → Monte Christo — Gold Signals v4.3 → ⋯ → Restart / edit expiration.\n"
                               "Without it, no trade signals reach Telegram.")
     except Exception:
         traceback.print_exc()

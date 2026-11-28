@@ -142,6 +142,15 @@ class P:
     skipNY: str = ''            # '' | 'va' (no value-area setups in New York) | 'all'
     beCrit: tuple = ()          # risky-trade criteria -> break-even: 'vol' (ATR>1.2x), 'ctr4h' (against 4h), 'ny', 'fri', 'all' (every trade)
     beAt: float = 1.0           # move SL to entry once the trade has reached this many R
+    maxBars: int = 0            # >0: hard exit at market after this many bars (8 = 2h on 15m) — day trading
+    vpTargetMin: float = 2.0    # volume-profile TP accepted between vpTargetMin..vpTargetMax R
+    vpTargetMax: float = 5.0
+    maxSlAtr: float = 0.0       # >0: SL never wider than this many ATR from entry (tight stop, day trading)
+    maxSlUsd: float = 0.0       # >0: SL never wider than this many $ (10 pips = $1)
+    skipSess: tuple = ()        # no new entries in these sessions, e.g. ('Asia',)
+    asiaLv: bool = False        # add last Asian session high/low to the profile levels (targets / vpLevel)
+    asiaSetups: bool = False    # setup: sweep of the Asian high/low rejected on volume (London/NY)
+    asiaVol: float = 1.5        # volume (x session) needed for the Asian-sweep setup
 
 
 def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
@@ -164,7 +173,10 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
     useVP = p.vpLevel > 0 or p.vpSetups or p.vpTarget
     if useVP:
         pPOC, pVAH, pVAL = b.pPOC.values, b.pVAH.values, b.pVAL.values
-        LV = np.column_stack([pPOC, pVAH, pVAL] + [b[f"nk{k}"].values for k in range(5)])
+        LV = np.column_stack([pPOC, pVAH, pVAL] + [b[f"nk{k}"].values for k in range(5)]
+                             + ([b.asiaH.values, b.asiaL.values] if p.asiaLv else []))
+    if p.asiaSetups:
+        aH, aLo = b.asiaH.values, b.asiaL.values
     eq = p.capital
     trades = []
     pos = 0
@@ -194,6 +206,8 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
                 sP = max(sP, eP) if pos == 1 else min(sP, eP)          # break-even from the next bar
             if exit_px is None and p.tsBars > 0 and i - eBar >= p.tsBars and maxR < 0.5:
                 exit_px, why = C[i], "time"
+            if exit_px is None and p.maxBars > 0 and i - eBar >= p.maxBars:
+                exit_px, why = C[i], "max2h"
             if exit_px is not None:
                 pnl_px = (exit_px - eP) * pos - p.spread
                 pnl = pnl_px * qty
@@ -243,6 +257,11 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             vaBL = vok and C[i] > pVAH[i] and C[i - 1] <= pVAH[i] and bull     # accepted above value
             vaBS = vok and C[i] < pVAL[i] and C[i - 1] >= pVAL[i] and bear     # accepted below value
             if p.vpRejOnly: vaBL = vaBS = False
+        asRL = asRS = False
+        if p.asiaSetups and not np.isnan(aH[i]) and sess[i] != "Asia":
+            vok = okV and vI[i] >= p.asiaVol
+            asRS = vok and H[i] > aH[i] and C[i] < aH[i] and bear        # Asian high swept, rejected
+            asRL = vok and L[i] < aLo[i] and C[i] > aLo[i] and bull       # Asian low swept, rejected
         if p.vpOnlySetups:
             revL = revS = contL = contS = rsiL = rsiS = False
         longOk = not p.useMacro or bias[i] >= p.minAlign
@@ -255,16 +274,16 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             else:
                 longOk = longOk and tr_up[i] == 1; shortOk = shortOk and tr_up[i] == 0
         d = 0
-        if longOk and (revL or contL or rsiL or vaRL or vaBL):
+        if longOk and (revL or contL or rsiL or vaRL or vaBL or asRL):
             d = 1
-            tag = "REV" if revL else "CONT" if contL else "RSI" if rsiL else "VA-REJ" if vaRL else "VA-ACC"
-            sl = (L[i] if (revL or vaRL) else min(L[i], vw[i]) if contL else min(L[i], bZl) if rsiL
+            tag = "REV" if revL else "CONT" if contL else "RSI" if rsiL else "VA-REJ" if vaRL else "VA-ACC" if vaBL else "ASIA-SWP"
+            sl = (L[i] if (revL or vaRL or asRL) else min(L[i], vw[i]) if contL else min(L[i], bZl) if rsiL
                   else min(L[i], pVAH[i])) - atr[i] * p.slBufAtr
             sl = min(sl, C[i] - atr[i] * 0.3)
-        elif shortOk and (revS or contS or rsiS or vaRS or vaBS):
+        elif shortOk and (revS or contS or rsiS or vaRS or vaBS or asRS):
             d = -1
-            tag = "REV" if revS else "CONT" if contS else "RSI" if rsiS else "VA-REJ" if vaRS else "VA-ACC"
-            sl = (H[i] if (revS or vaRS) else max(H[i], vw[i]) if contS else max(H[i], sZh) if rsiS
+            tag = "REV" if revS else "CONT" if contS else "RSI" if rsiS else "VA-REJ" if vaRS else "VA-ACC" if vaBS else "ASIA-SWP"
+            sl = (H[i] if (revS or vaRS or asRS) else max(H[i], vw[i]) if contS else max(H[i], sZh) if rsiS
                   else max(H[i], pVAL[i])) + atr[i] * p.slBufAtr
             sl = max(sl, C[i] + atr[i] * 0.3)
         if d and p.maxAtrRel and not np.isnan(atrRel[i]) and atrRel[i] > p.maxAtrRel:
@@ -275,6 +294,13 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
             d = 0
         if d and p.skipNY and sess[i] == "NewYork" and (p.skipNY == "all" or tag.startswith("VA")):
             d = 0
+        if d and p.skipSess and sess[i] in p.skipSess:
+            d = 0
+        if d and (p.maxSlAtr > 0 or p.maxSlUsd > 0):
+            cap = min(x for x in (atr[i] * p.maxSlAtr if p.maxSlAtr > 0 else np.inf,
+                                  p.maxSlUsd if p.maxSlUsd > 0 else np.inf))
+            if abs(C[i] - sl) > cap:
+                sl = C[i] - d * cap
         if d and p.vpLevel > 0:
             ref = C[i] if tag in ("CONT", "VA-ACC") else (L[i] if d == 1 else H[i])
             lv = LV[i][~np.isnan(LV[i])]
@@ -293,7 +319,7 @@ def run(b: pd.DataFrame, p: P = P()) -> pd.DataFrame:
                 if p.vpTarget:
                     lv = LV[i][~np.isnan(LV[i])]
                     ahead = (lv - C[i]) * d / risk                      # in R, in trade direction
-                    ok = ahead[(ahead >= 2) & (ahead <= 5)]
+                    ok = ahead[(ahead >= p.vpTargetMin) & (ahead <= p.vpTargetMax)]
                     if ok.size:
                         tP = C[i] + d * risk * ok.min()
                 if d == 1: bZ = np.nan
