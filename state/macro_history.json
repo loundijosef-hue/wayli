@@ -15,11 +15,74 @@
    "previous": "91.7"
   }
  ],
+ "CPI m/m": [
+  {
+   "date": "2026-12-10T13:30:00+00:00",
+   "forecast": "-0.1%",
+   "previous": "0.4%"
+  }
+ ],
+ "CPI y/y": [
+  {
+   "date": "2026-12-10T13:30:00+00:00",
+   "forecast": "3.7%",
+   "previous": "3.7%"
+  }
+ ],
+ "Core CPI m/m": [
+  {
+   "date": "2026-12-10T13:30:00+00:00",
+   "forecast": "0.2%",
+   "previous": "0.3%"
+  }
+ ],
+ "Core CPI y/y": [
+  {
+   "date": "2026-12-10T13:30:00+00:00",
+   "forecast": "2.9%",
+   "previous": "2.6%"
+  }
+ ],
  "Core PCE Price Index m/m": [
   {
    "date": "2026-11-25T13:30:00+00:00",
    "forecast": "0.3%",
    "previous": "0.3%"
+  }
+ ],
+ "FOMC Economic Projections": [
+  {
+   "date": "2026-12-09T19:00:00+00:00",
+   "forecast": "",
+   "previous": ""
+  }
+ ],
+ "FOMC Member Waller Speaks": [
+  {
+   "date": "2026-12-11T19:00:00+00:00",
+   "forecast": "",
+   "previous": ""
+  }
+ ],
+ "FOMC Press Conference": [
+  {
+   "date": "2026-12-09T19:30:00+00:00",
+   "forecast": "",
+   "previous": ""
+  }
+ ],
+ "FOMC Statement": [
+  {
+   "date": "2026-12-09T19:00:00+00:00",
+   "forecast": "",
+   "previous": ""
+  }
+ ],
+ "Federal Funds Rate": [
+  {
+   "date": "2026-12-09T19:00:00+00:00",
+   "forecast": "4.25%",
+   "previous": "4.00%"
   }
  ],
  "Flash Manufacturing PMI": [
