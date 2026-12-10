@@ -53,8 +53,10 @@
  "FOMC Economic Projections": [
   {
    "date": "2026-12-09T19:00:00+00:00",
+   "dxy": 0.472,
    "forecast": "",
-   "previous": ""
+   "previous": "",
+   "score": -1
   }
  ],
  "FOMC Member Waller Speaks": [
@@ -67,22 +69,28 @@
  "FOMC Press Conference": [
   {
    "date": "2026-12-09T19:30:00+00:00",
+   "dxy": -0.34,
    "forecast": "",
-   "previous": ""
+   "previous": "",
+   "score": 1
   }
  ],
  "FOMC Statement": [
   {
    "date": "2026-12-09T19:00:00+00:00",
+   "dxy": 0.472,
    "forecast": "",
-   "previous": ""
+   "previous": "",
+   "score": -1
   }
  ],
  "Federal Funds Rate": [
   {
    "date": "2026-12-09T19:00:00+00:00",
+   "dxy": 0.472,
    "forecast": "4.25%",
-   "previous": "4.00%"
+   "previous": "4.00%",
+   "score": -1
   }
  ],
  "Flash Manufacturing PMI": [

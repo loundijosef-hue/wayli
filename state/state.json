@@ -23,13 +23,40 @@
    "title": "Unemployment Rate",
    "ts": "2026-12-04T13:30:00+00:00",
    "weight": 2
+  },
+  {
+   "score": -1,
+   "title": "Federal Funds Rate",
+   "ts": "2026-12-09T19:00:00+00:00",
+   "weight": 1
+  },
+  {
+   "score": -1,
+   "title": "FOMC Economic Projections",
+   "ts": "2026-12-09T19:00:00+00:00",
+   "weight": 1
+  },
+  {
+   "score": -1,
+   "title": "FOMC Statement",
+   "ts": "2026-12-09T19:00:00+00:00",
+   "weight": 1
+  },
+  {
+   "score": 1,
+   "title": "FOMC Press Conference",
+   "ts": "2026-12-09T19:30:00+00:00",
+   "weight": 1
   }
  ],
  "sent": {
   "score2026-12-04T13:30:00+00:00|Average Hourly Earnings m/m": "2026-12-04T18:33:27+00:00",
   "score2026-12-04T13:30:00+00:00|Non-Farm Employment Change": "2026-12-04T18:33:27+00:00",
   "score2026-12-04T13:30:00+00:00|Unemployment Rate": "2026-12-04T18:33:28+00:00",
-  "tomorrow20261201": "2026-12-01T20:56:50+00:00",
+  "score2026-12-09T19:00:00+00:00|FOMC Economic Projections": "2026-12-10T05:54:50+00:00",
+  "score2026-12-09T19:00:00+00:00|FOMC Statement": "2026-12-10T05:54:50+00:00",
+  "score2026-12-09T19:00:00+00:00|Federal Funds Rate": "2026-12-10T05:54:49+00:00",
+  "score2026-12-09T19:30:00+00:00|FOMC Press Conference": "2026-12-10T05:54:51+00:00",
   "tomorrow20261203": "2026-12-03T18:32:13+00:00",
   "weekly2026-50": "2026-12-06T17:17:06+00:00"
  },
