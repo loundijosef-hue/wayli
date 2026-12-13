@@ -58,6 +58,20 @@
    "previous": "0.3%"
   }
  ],
+ "Core PPI m/m": [
+  {
+   "date": "2026-12-15T13:30:00+00:00",
+   "forecast": "0.2%",
+   "previous": "0.3%"
+  }
+ ],
+ "Core Retail Sales m/m": [
+  {
+   "date": "2026-12-16T13:30:00+00:00",
+   "forecast": "-0.1%",
+   "previous": "0.6%"
+  }
+ ],
  "FOMC Economic Projections": [
   {
    "date": "2026-12-09T19:00:00+00:00",
@@ -145,6 +159,13 @@
    "score": 1
   }
  ],
+ "PPI m/m": [
+  {
+   "date": "2026-12-15T13:30:00+00:00",
+   "forecast": "-0.2%",
+   "previous": "0.3%"
+  }
+ ],
  "Prelim GDP Price Index q/q": [
   {
    "date": "2026-11-25T13:30:00+00:00",
@@ -164,6 +185,20 @@
    "date": "2026-12-04T15:00:00+00:00",
    "forecast": "53.4",
    "previous": "51.0"
+  }
+ ],
+ "Retail Sales m/m": [
+  {
+   "date": "2026-12-16T13:30:00+00:00",
+   "forecast": "0.0%",
+   "previous": "0.2%"
+  }
+ ],
+ "Revised UoM Consumer Sentiment": [
+  {
+   "date": "2026-12-18T15:00:00+00:00",
+   "forecast": "55.8",
+   "previous": "55.7"
   }
  ],
  "Unemployment Rate": [
