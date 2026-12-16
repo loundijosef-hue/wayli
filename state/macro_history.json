@@ -70,8 +70,10 @@
  "Core Retail Sales m/m": [
   {
    "date": "2026-12-16T13:30:00+00:00",
+   "dxy": -0.026,
    "forecast": "-0.1%",
-   "previous": "0.6%"
+   "previous": "0.6%",
+   "score": 0
   }
  ],
  "FOMC Economic Projections": [
@@ -194,8 +196,10 @@
  "Retail Sales m/m": [
   {
    "date": "2026-12-16T13:30:00+00:00",
+   "dxy": -0.026,
    "forecast": "0.0%",
-   "previous": "0.2%"
+   "previous": "0.2%",
+   "score": 0
   }
  ],
  "Revised UoM Consumer Sentiment": [
