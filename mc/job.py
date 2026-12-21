@@ -1,4 +1,4 @@
-"""One-shot job for GitHub Actions (runs every ~10 min).  Run:  python -m mc.job
+"""One pass of the job (mc/loop.py calls it every ~30 s inside GitHub Actions).  Run:  python -m mc.job
 
 • Telegram commands: /balance, /accounts, /report, /help
 • Briefings before London (06:45 UTC) and New York (12:45 UTC)
@@ -10,6 +10,7 @@ State lives in state/*.json and is committed back to the repo by the workflow.
 """
 import json
 import re
+import time
 import traceback
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -21,6 +22,7 @@ from .config import ROOT, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, load_config, BAL
 from .context import build_context
 
 STATE = ROOT / "state" / "state.json"
+_SCORE_TRY: dict = {}          # last reaction-score attempt per event (throttle inside the loop)
 
 
 def load_json(p: Path, default):
@@ -68,7 +70,7 @@ def accounts_text(cfg) -> str:
     return "\n".join(lines)
 
 
-HELP = ("🤖 <b>Commands</b> (answered within ~10 min)\n"
+HELP = ("🤖 <b>Commands</b> (answered within ~1 min)\n"
         "/week — this week's macro calendar for gold\n"
         "/today — today's news + gold bias\n"
         "/tomorrow — tomorrow's news\n"
@@ -182,14 +184,16 @@ def run():
             k = f"{e['dt'].isoformat()}|{e['title']}"
             mins = (e["dt"] - now).total_seconds() / 60
             lock = cfg.get("news", {}).get("no_trade_min", 10)
-            for lo, hi, tag, head in ((35, 70, "warn60", "⏰ in ~1 hour"), (0, 35, "warn30", "🚨 in ~30 min")):
+            for lo, hi, tag, head in ((31, 62, "warn60", "⏰ in ~1 hour"), (0, 31, "warn30", "🚨 in ~30 min")):
                 if lo < mins <= hi and once(state, tag + k):
                     t = e["dt"].astimezone(macro.tz_of(cfg))
                     telegram.send(f"{head}: <b>{e['title']}</b> at {t:%H:%M}\n"
                                   f"fc {e.get('forecast') or '—'} · prev {e.get('previous') or '—'} · "
                                   f"{macro.effect(macro.key_of(e['title'])) or 'high impact'}\n"
                                   f"🚫 No new trades {lock} min before → {lock} min after. Open trades: keep SL/TP.")
-            if 20 <= -mins <= 24 * 60 and ("score" + k) not in state["sent"]:
+            if 20 <= -mins <= 24 * 60 and ("score" + k) not in state["sent"] \
+                    and time.time() - _SCORE_TRY.get(k, 0) > 600:
+                _SCORE_TRY[k] = time.time()
                 r = news.market_reaction_score(e)
                 if r and once(state, "score" + k):
                     journal.add_news_score(e["dt"].isoformat(), e["title"], r["score"], r["weight"], "dxy_reaction")

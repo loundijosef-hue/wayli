@@ -41,7 +41,14 @@ def score_release(title: str, actual: float, forecast: float, tolerance: float =
     return {"title": title, "score": s, "weight": WEIGHT.get(key, 1), "surprise": diff}
 
 
-def fetch_calendar() -> list[dict]:
+_CACHE = {"t": 0.0, "events": None}
+
+
+def fetch_calendar(max_age_s: int = 900) -> list[dict]:
+    """Cached for 15 min: the feed blocks clients that ask too often (the job loops every 30 s)."""
+    import time
+    if _CACHE["events"] is not None and time.time() - _CACHE["t"] < max_age_s:
+        return [dict(e) for e in _CACHE["events"]]
     r = httpx.get(CALENDAR_URL, timeout=10)
     r.raise_for_status()
     events = []
@@ -50,7 +57,8 @@ def fetch_calendar() -> list[dict]:
             continue
         e["dt"] = datetime.fromisoformat(e["date"]).astimezone(timezone.utc)
         events.append(e)
-    return events
+    _CACHE["t"], _CACHE["events"] = time.time(), events
+    return [dict(e) for e in events]
 
 
 def high_impact(events: list[dict]) -> list[dict]:
