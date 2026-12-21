@@ -99,7 +99,7 @@ news:
   blackout_minutes: 10         # no open/close ± this many minutes around high-impact USD news
 
 # Times in Telegram macro briefs (e.g. Africa/Casablanca, Europe/Madrid, Europe/Paris). Signals stay in UTC.
-display_tz: UTC
+display_tz: Europe/Paris
 
 news:
   today_hour: 6        # weekday "TODAY" brief at this hour (display_tz)
