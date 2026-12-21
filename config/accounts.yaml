@@ -101,5 +101,9 @@ news:
 # Times in Telegram macro briefs (e.g. Africa/Casablanca, Europe/Madrid, Europe/Paris). Signals stay in UTC.
 display_tz: UTC
 
+news:
+  today_hour: 6        # weekday "TODAY" brief at this hour (display_tz)
+  no_trade_min: 10     # no new trades this many min before/after high-impact news — set to your firm's rule
+
 tradingview:
   alert_expires: 2027-01-27    # Essential plan: alerts expire after max 2 months → renew & update this date

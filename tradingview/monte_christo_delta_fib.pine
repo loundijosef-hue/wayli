@@ -1,0 +1,87 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────
+//  Monte Christo — Delta Fib   (lower pane, visual only)
+//  Volume delta histogram (buy volume − sell volume, from 1-minute candles) with the Fib
+//  drawn automatically from the TOP of the session's biggest delta bar (1) down to 0 (neutral).
+//  Shaded zone = 0.5 – 0.64. Redrawn for every session: Asia, London, New York.
+//  Use it on the 1m / 5m chart (works on 15m too). Replaces the built-in "Volume delta" pane.
+// ─────────────────────────────────────────────────────────────────────────
+indicator("Monte Christo — Delta Fib", overlay = false, format = format.volume, max_lines_count = 300, max_labels_count = 300, max_boxes_count = 100)
+
+ltf      = input.timeframe("1", "Delta built from")
+fibA     = input.float(0.5, "Zone from", step = 0.01)
+fibB     = input.float(0.64, "Zone to", step = 0.01)
+showAsia = input.bool(true, "Draw in the Asian session")
+upCol    = input.color(color.rgb(38, 166, 154), "Buy delta")
+dnCol    = input.color(color.rgb(239, 83, 80), "Sell delta")
+zoneCol  = input.color(color.rgb(255, 193, 7), "Fib zone")
+
+h    = hour(time, "UTC")
+sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "New York"
+newSess = sess != sess[1]
+
+// ── volume delta per bar ────────────────────────────────────────────────
+[lO, lC, lV] = request.security_lower_tf(syminfo.tickerid, ltf, [open, close, volume])
+d = 0.0
+n = array.size(lV)
+if n > 0
+    for j = 0 to n - 1
+        o = array.get(lO, j)
+        c = array.get(lC, j)
+        d += c > o ? array.get(lV, j) : c < o ? -array.get(lV, j) : 0.0
+else
+    d := close > open ? volume : close < open ? -volume : 0.0
+plot(d, "Volume delta", d >= 0 ? upCol : dnCol, style = plot.style_columns)
+hline(0, "0", color.new(color.gray, 50))
+
+// ── session Fib: 1 = top of the biggest bar, 0 = zero line ─────────────
+var float pk = 0.0
+var int   pkT = na
+var line  l1 = na
+var line  lA = na
+var line  lB = na
+var box   zb = na
+var label t1 = na
+var label tA = na
+var label tB = na
+active = showAsia or sess != "Asia"
+if newSess
+    pk := 0.0
+    pkT := na
+    l1 := na
+    lA := na
+    lB := na
+    zb := na
+    t1 := na
+    tA := na
+    tB := na
+if active and math.abs(d) > math.abs(pk)
+    pk := d
+    pkT := time
+xR = time + timeframe.in_seconds() * 1000 * 3
+if active and not na(pkT)
+    yA = pk * fibA
+    yB = pk * fibB
+    col = pk >= 0 ? upCol : dnCol
+    if na(l1)
+        l1 := line.new(pkT, pk, xR, pk, xloc = xloc.bar_time, color = col, style = line.style_dotted)
+        lA := line.new(pkT, yA, xR, yA, xloc = xloc.bar_time, color = zoneCol)
+        lB := line.new(pkT, yB, xR, yB, xloc = xloc.bar_time, color = zoneCol)
+        zb := box.new(pkT, math.max(yA, yB), xR, math.min(yA, yB), xloc = xloc.bar_time, border_width = 0, bgcolor = color.new(zoneCol, 80))
+        t1 := label.new(xR, pk, "1", xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = col, size = size.tiny)
+        tA := label.new(xR, yA, str.tostring(fibA), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = zoneCol, size = size.tiny)
+        tB := label.new(xR, yB, str.tostring(fibB), xloc = xloc.bar_time, style = label.style_label_left, color = color.new(color.black, 100), textcolor = zoneCol, size = size.tiny)
+    else
+        line.set_xy1(l1, pkT, pk)
+        line.set_xy2(l1, xR, pk)
+        line.set_color(l1, col)
+        line.set_xy1(lA, pkT, yA)
+        line.set_xy2(lA, xR, yA)
+        line.set_xy1(lB, pkT, yB)
+        line.set_xy2(lB, xR, yB)
+        box.set_lefttop(zb, pkT, math.max(yA, yB))
+        box.set_rightbottom(zb, xR, math.min(yA, yB))
+        label.set_xy(t1, xR, pk)
+        label.set_textcolor(t1, col)
+        label.set_xy(tA, xR, yA)
+        label.set_xy(tB, xR, yB)

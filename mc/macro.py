@@ -123,20 +123,39 @@ def last_time(hist: dict, title: str, before_iso: str) -> str:
     return ": ".join(bits[:1]) + " " + " · ".join(bits[1:]) if len(bits) > 1 else ""
 
 
-def event_block(e, hist, tz) -> str:
+def effect(k) -> str:
+    """One short hint: what a beat (actual above forecast) does to gold."""
+    if k in ("Unemployment Rate", "Unemployment Claims"):
+        return "above fc → 🟢"
+    if k in ("FOMC", "Fed Chair"):
+        return "hawkish 🔴 · dovish 🟢"
+    if k == "Federal Funds Rate":
+        return "higher → 🔴"
+    return "above fc → 🔴" if k else ""
+
+
+def stars(e) -> str:
+    return "⭐" * STARS.get(key_of(e["title"]), 1 if e.get("impact") == "Medium" else 2)
+
+
+def event_line(e, hist, tz, with_day=False) -> str:
+    """'⭐⭐⭐ 13:30 CPI m/m · fc 0.3% · prev 0.2% · above fc → 🔴 · last 🔴'"""
     k = key_of(e["title"])
-    st = "⭐" * STARS.get(k, 1 if e.get("impact") == "Medium" else 2)
     t = e["dt"].astimezone(tz)
-    lines = [f"{st} <b>{t:%H:%M}</b> {e['title']}",
-             f"   forecast <b>{e.get('forecast') or '—'}</b> · previous {e.get('previous') or '—'}"]
-    if k:
-        what, rule = EXPLAIN[k]
-        lines.append(f"   <i>{what}</i>")
-        lines.append(f"   {rule}")
-    lt = last_time(hist, e["title"], e["dt"].isoformat())
-    if lt:
-        lines.append(f"   ↩️ {lt}")
-    return "\n".join(lines)
+    bits = [f"{stars(e)} <b>{t:%a %H:%M}</b>" if with_day else f"{stars(e)} <b>{t:%H:%M}</b>",
+            f"{e['title']}"]
+    tail = [f"fc {e['forecast']}"] if e.get("forecast") else []
+    tail += [f"prev {e['previous']}"] if e.get("previous") else []
+    if effect(k):
+        tail.append(effect(k))
+    last = [r for r in hist.get(e["title"], []) if r["date"] < e["dt"].isoformat() and "score" in r]
+    if last:
+        tail.append("last " + {1: "🟢", -1: "🔴", 0: "⚪"}[last[-1]["score"]])
+    return " ".join(bits) + ("\n   " + " · ".join(tail) if tail else "")
+
+
+def event_block(e, hist, tz) -> str:      # kept for /week detail compatibility
+    return event_line(e, hist, tz)
 
 
 def news_flow(hist: dict, now, days: int) -> tuple[int, int, int]:
@@ -149,68 +168,82 @@ def news_flow(hist: dict, now, days: int) -> tuple[int, int, int]:
     return up, dn, flat
 
 
-def overview(hist, now, ctx=None) -> str:
-    u7, d7, f7 = news_flow(hist, now, 7)
-    u30, d30, f30 = news_flow(hist, now, 30)
-    lines = ["🧭 <b>Macro overview for gold</b>",
-             f"News reactions last 7 days: 🟢 {u7} · 🔴 {d7} · ⚪ {f7}   |   last 30 days: 🟢 {u30} · 🔴 {d30} · ⚪ {f30}"]
+def bias_block(hist, now, ctx=None) -> str:
+    """Short gold bias: verdict + DXY, real yields, COT, GVZ, news flow — one line each."""
+    ic = lambda s: "🟢" if s > 0.15 else "🔴" if s < -0.15 else "⚪"
+    out = []
     if ctx:
-        lines.append(f"Composite bias now: <b>{ctx['bias']:+.2f} → {ctx['bias_rating']}</b>")
-        for x in ctx["modules"].values():
-            if x["name"] in ("Real yields (10y TIPS)", "US dollar (DXY)", "COT managed money", "Volatility (GVZ)"):
-                lines.append(f"• {x['name']}: {x['detail']}")
-    tot = u30 + d30
-    if tot >= 3:
-        lean = "bullish" if u30 > d30 * 1.5 else "bearish" if d30 > u30 * 1.5 else "mixed"
-        lines.append(f"Data flow has been <b>{lean}</b> for gold over the last month.")
-    return "\n".join(lines)
+        b = ctx["bias"]
+        word = "BULLISH" if "BULLISH" in ctx["bias_rating"] else "BEARISH" if "BEARISH" in ctx["bias_rating"] else "NEUTRAL"
+        out.append(f"🧭 <b>Gold: {({'BULLISH': '🟢', 'BEARISH': '🔴'}).get(word, '⚪')} {word}</b> ({ctx['bias_rating'].split()[0]}, {b:+.2f})")
+        m = ctx["modules"]
+        d = m.get("US dollar (DXY)")
+        if d and "change_pct" in d:
+            out.append(f"{ic(d['score'])} DXY {d['value']:.2f} ({d['change_pct']:+.2f}% 5d)")
+        y = m.get("Real yields (10y TIPS)")
+        if y and "change_bp" in y:
+            out.append(f"{ic(y['score'])} Real yields {y['value']:.2f}% ({y['change_bp']:+.0f}bp 5d)")
+        c = m.get("COT managed money")
+        if c and "percentile" in c:
+            out.append(f"{ic(c['score'])} COT funds {c['percentile']:.0%} pct (3y)")
+        v = m.get("Volatility (GVZ)")
+        if v and "em_usd" in v:
+            out.append(f"⚡ Expected daily move ±${v['em_usd']:,.0f} (GVZ {v['gvz']:.0f})")
+    u7, d7, f7 = news_flow(hist, now, 7)
+    if u7 + d7 + f7:
+        out.append(f"📰 News last 7d: 🟢{u7} 🔴{d7} ⚪{f7}")
+    return "\n".join(out)
+
+
+overview = bias_block
 
 
 def weekly_brief(events, hist, now, tz, ctx=None) -> str:
     ev = sorted(relevant(events), key=lambda e: e["dt"])
-    by_day = defaultdict(list)
+    out = [f"🗓 <b>GOLD — WEEK AHEAD</b> ({tz.key if hasattr(tz, 'key') else 'UTC'})", bias_block(hist, now, ctx), ""]
+    day = None
     for e in ev:
-        by_day[e["dt"].astimezone(tz).strftime("%A %d %b")].append(e)
-    top = [e for e in ev if STARS.get(key_of(e["title"]), 0) >= 3]
-    out = [f"🗓 <b>GOLD — WEEK AHEAD</b> (times {tz.key if hasattr(tz, 'key') else 'UTC'})",
-           "Key events: " + (", ".join(f"{e['title']} ({e['dt'].astimezone(tz):%a})" for e in top) if top else "no top-tier release this week"),
-           ""]
-    for day, es in by_day.items():
-        out.append(f"<b>📅 {day}</b>")
-        out += [event_block(e, hist, tz) for e in es]
-        out.append("")
+        d = e["dt"].astimezone(tz).strftime("%a %d %b")
+        if d != day:
+            out.append(f"<b>📅 {d}</b>"); day = d
+        out.append(event_line(e, hist, tz))
     if not ev:
-        out.append("No high-impact USD events this week.")
-    out.append(overview(hist, now, ctx))
-    out.append("\n<i>Rule: no new entries 10 min before/after ⭐⭐⭐ releases; you get a warning 15–25 min before each one.</i>")
+        out.append("No high-impact USD news this week.")
+    out.append("\n<i>⏰ You'll get alerts 1h and 30 min before every high-impact (red-folder) release.</i>")
     return "\n".join(out)
+
+
+def day_brief(events, hist, now, tz, day, title, ctx=None) -> str:
+    ev = sorted([e for e in relevant(events) if e["dt"].astimezone(tz).date() == day], key=lambda e: e["dt"])
+    high = [e for e in ev if e.get("impact") == "High"]
+    out = [f"{title} — {day:%a %d %b}</b>"]
+    if ctx:
+        out.append(bias_block(hist, now, ctx))
+    out.append("")
+    out += [event_line(e, hist, tz) for e in ev] or ["No high-impact USD news — normal technical day."]
+    if high:
+        win = ", ".join(dict.fromkeys(f"{e['dt'].astimezone(tz):%H:%M}" for e in high))
+        out.append(f"\n🚫 <b>No-trade windows</b> around {win}")
+    return "\n".join(out)
+
+
+def today_brief(events, hist, now, tz, ctx=None) -> str:
+    return day_brief(events, hist, now, tz, now.astimezone(tz).date(), "☀️ <b>TODAY", ctx)
 
 
 def tomorrow_brief(events, hist, now, tz, ctx=None) -> str:
     tomorrow = (now.astimezone(tz) + timedelta(days=1)).date()
+    txt = day_brief(events, hist, now, tz, tomorrow, "🔔 <b>TOMORROW", ctx)
     today = now.astimezone(tz).date()
-    ev = sorted([e for e in relevant(events) if e["dt"].astimezone(tz).date() == tomorrow], key=lambda e: e["dt"])
     done = sorted([e for e in relevant(events) if e["dt"].astimezone(tz).date() == today and e["dt"] <= now],
                   key=lambda e: e["dt"])
-    out = [f"🔔 <b>TOMORROW — {tomorrow:%A %d %b}</b>"]
-    if ev:
-        out += [event_block(e, hist, tz) for e in ev]
-        big = [e for e in ev if STARS.get(key_of(e["title"]), 0) >= 3]
-        if big:
-            out.append(f"\n⚠️ <b>Big day:</b> {', '.join(e['title'] for e in big)} — expect a spike; "
-                       "no new entries 10 min before/after, consider smaller size or waiting for the reaction.")
-    else:
-        out.append("No high-impact USD news tomorrow — a normal technical day.")
     if done:
-        out.append("\n<b>Today's releases</b>")
+        rx = []
         for e in done:
             r = next((x for x in hist.get(e["title"], []) if x["date"] == e["dt"].isoformat()), {})
-            rx = {1: "🟢 gold up", -1: "🔴 gold down", 0: "⚪ flat"}.get(r.get("score"), "reaction not scored yet")
-            out.append(f"• {e['title']} (forecast {e.get('forecast') or '—'}): {rx}"
-                       + (f" (DXY {r['dxy']:+.2f}%)" if r.get("dxy") is not None else ""))
-    out.append("")
-    out.append(overview(hist, now, ctx))
-    return "\n".join(out)
+            rx.append(f"{e['title']} {({1: '🟢', -1: '🔴', 0: '⚪'}).get(r.get('score'), '…')}")
+        txt += "\n\nToday: " + " · ".join(rx)
+    return txt
 
 
 def split(text: str, limit: int = 3900) -> list[str]:

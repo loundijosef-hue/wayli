@@ -2,7 +2,7 @@
 
 • Telegram commands: /balance, /accounts, /report, /help
 • Briefings before London (06:45 UTC) and New York (12:45 UTC)
-• Warning ~15 min before high-impact USD news, auto-score 20 min after
+• Warnings 1h and 30 min before high-impact USD news · morning 'today' brief, auto-score 20 min after
 • Tells you when an account's $ risk changed → update the TradingView input
 • Sunday: week-ahead macro brief · Mon–Thu evening: tomorrow's news + today's reactions
   (mc/macro.py, history in state/macro_history.json links each release to the previous ones)
@@ -70,6 +70,7 @@ def accounts_text(cfg) -> str:
 
 HELP = ("🤖 <b>Commands</b> (answered within ~10 min)\n"
         "/week — this week's macro calendar for gold\n"
+        "/today — today's news + gold bias\n"
         "/tomorrow — tomorrow's news\n"
         "/balance 25K 25150 — set an account balance\n"
         "/accounts — balances, room left, $ risk per trade\n"
@@ -109,12 +110,12 @@ def handle_commands(state: dict, cfg: dict) -> bool:
         elif text.startswith("/report"):
             from .scheduler import format_report
             telegram.send(format_report(build_context(), "Gold market report"))
-        elif text.startswith("/week") or text.startswith("/tomorrow"):
+        elif text.startswith("/week") or text.startswith("/tomorrow") or text.startswith("/today"):
             ev = news.fetch_calendar()
             hist = load_json(macro.HIST, {})
             now = datetime.now(timezone.utc)
-            f = macro.weekly_brief if text.startswith("/week") else macro.tomorrow_brief
-            for part in macro.split(f(ev, hist, now, macro.tz_of(cfg))):
+            f = macro.weekly_brief if text.startswith("/week") else macro.today_brief if text.startswith("/today") else macro.tomorrow_brief
+            for part in macro.split(f(ev, hist, now, macro.tz_of(cfg), build_context())):
                 telegram.send(part)
         elif text.startswith("/help") or text.startswith("/start"):
             telegram.send(HELP)
@@ -180,10 +181,14 @@ def run():
         for e in news.high_impact(events):
             k = f"{e['dt'].isoformat()}|{e['title']}"
             mins = (e["dt"] - now).total_seconds() / 60
-            if 0 < mins <= 25 and once(state, "warn" + k):
-                telegram.send(f"⚠️ <b>{e['title']}</b> at {e['dt']:%H:%M} UTC (in {int(mins)} min)\n"
-                              f"Forecast {e.get('forecast') or '—'} · previous {e.get('previous') or '—'}\n"
-                              "No new entries 10 min before/after. Open trades: keep SL/TP as placed.")
+            lock = cfg.get("news", {}).get("no_trade_min", 10)
+            for lo, hi, tag, head in ((35, 70, "warn60", "⏰ in ~1 hour"), (0, 35, "warn30", "🚨 in ~30 min")):
+                if lo < mins <= hi and once(state, tag + k):
+                    t = e["dt"].astimezone(macro.tz_of(cfg))
+                    telegram.send(f"{head}: <b>{e['title']}</b> at {t:%H:%M}\n"
+                                  f"fc {e.get('forecast') or '—'} · prev {e.get('previous') or '—'} · "
+                                  f"{macro.effect(macro.key_of(e['title'])) or 'high impact'}\n"
+                                  f"🚫 No new trades {lock} min before → {lock} min after. Open trades: keep SL/TP.")
             if 20 <= -mins <= 24 * 60 and ("score" + k) not in state["sent"]:
                 r = news.market_reaction_score(e)
                 if r and once(state, "score" + k):
@@ -210,6 +215,11 @@ def run():
             for part in macro.split(macro.weekly_brief(events, hist, now, tz, ctx)):
                 telegram.send(part)
             once(state, week_key)
+        local = now.astimezone(tz)
+        if events and local.weekday() < 5 and cfg.get("news", {}).get("today_hour", 6) <= local.hour < 12 and once(state, f"today{local:%Y%m%d}"):
+            ctx = ctx or build_context()
+            for part in macro.split(macro.today_brief(events, hist, now, tz, ctx)):
+                telegram.send(part)
         if now.weekday() in (0, 1, 2, 3) and now.hour >= 18 and once(state, f"tomorrow{now:%Y%m%d}"):
             ctx = ctx or build_context()
             txt = macro.tomorrow_brief(events, hist, now, tz, ctx)

@@ -1,0 +1,268 @@
+//@version=6
+// ─────────────────────────────────────────────────────────────────────────
+//  Monte Christo — Entry Map   (visual helper, sends nothing by itself)
+//  Draws what you check by hand after a v4.3 signal says "look for long/short":
+//    1. Last BULL RSI level (light green) and BEAR RSI level (violet):
+//       the close of the candle where RSI(14) crosses its 14-MA. Price often comes back to it.
+//    2. Previous session POC (yellow) and whether an RSI level is ALIGNED with it.
+//    3. Delta Fib: the 5-minute candle with the biggest volume delta of the current session
+//       (same idea as the "Volume delta" pane) → 0.5–0.64 retracement zone shaded on the chart.
+//       Computed from 1-minute data, so it shows the same 5m zone on the 1m, 5m and 15m charts.
+//  Pop-up labels when price touches a level / enters the zone, plus a small panel (bottom right).
+//  Optional phone alerts: Create alert → this script → pick one of the conditions.
+//  You decide every trade.
+// ─────────────────────────────────────────────────────────────────────────
+indicator("Monte Christo — Entry Map", overlay = true, max_labels_count = 300, max_lines_count = 200, max_boxes_count = 100)
+
+grpR = "RSI levels"
+rsiTf    = input.timeframe("", "RSI levels from timeframe", group = grpR, tooltip = "Empty = chart timeframe. Pick 15 to see the 15-minute levels (the ones the v4.3 signals use) on a 5m or 1m chart.")
+rsiLen   = input.int(14, "RSI length", group = grpR)
+rsiMaLen = input.int(14, "RSI MA length", group = grpR)
+bullCol  = input.color(color.rgb(120, 235, 120), "Bull RSI colour", group = grpR)
+bearCol  = input.color(color.rgb(160, 90, 220), "Bear RSI colour", group = grpR)
+maxAge   = input.int(0, "Forget a level after N bars (0 = only when broken)", group = grpR)
+
+grpP = "Previous session POC"
+vpBin    = input.float(0.5, "Profile bin ($)", step = 0.1, group = grpP)
+alignAtr = input.float(0.3, "Aligned = RSI level within × ATR of prev POC", step = 0.05, group = grpP)
+touchAtr = input.float(0.15, "Touch = price within × ATR of a level", step = 0.05, group = grpP)
+
+grpF = "Delta Fib"
+ltf      = input.timeframe("1", "Delta built from", group = grpF)
+ancMin   = input.int(5, "Anchor candle (minutes)", options = [1, 3, 5, 15], group = grpF)
+fibMode  = input.string("Candle", "Fib drawn on", options = ["Candle", "Move"], group = grpF,
+     tooltip = "Candle = high/low of the big-delta candle itself.\nMove = from where that candle started to the furthest price reached since.")
+fibA     = input.float(0.5, "Zone from", step = 0.01, group = grpF)
+fibB     = input.float(0.64, "Zone to", step = 0.01, group = grpF)
+showFib  = input.bool(true, "Show 0 / 1 lines", group = grpF)
+
+showPanel = input.bool(true, "Show panel")
+showPops  = input.bool(true, "Show pop-up labels")
+popsAsia  = input.bool(true, "Pop-ups during the Asian session")
+bigOnlyAligned = input.bool(true, "Big pop-up only when RSI level lines up with prev POC (small marker otherwise)")
+
+atr  = ta.atr(14)
+h    = hour(time, "UTC")
+sess = h < 7 or h >= 21 ? "Asia" : h < 12 ? "London" : "New York"
+newSess = sess != sess[1]
+var int sessId = 0
+if newSess
+    sessId += 1
+p2(x) => str.tostring(x, "#,##0.00")
+
+// ── 1. RSI levels ───────────────────────────────────────────────────────
+rsi   = ta.rsi(close, rsiLen)
+rsiMa = ta.sma(rsi, rsiMaLen)
+cUp   = ta.crossover(rsi, rsiMa)
+cDn   = ta.crossunder(rsi, rsiMa)
+useHtf = rsiTf != "" and timeframe.in_seconds(rsiTf) > timeframe.in_seconds()
+[hUp, hDn, hC, hL, hH] = request.security(syminfo.tickerid, rsiTf, [cUp[1], cDn[1], close[1], low[1], high[1]], lookahead = barmerge.lookahead_on)
+htfNew = useHtf and timeframe.change(rsiTf)
+xUp   = useHtf ? htfNew and hUp : cUp
+xDn   = useHtf ? htfNew and hDn : cDn
+xC    = useHtf ? hC : close
+xL    = useHtf ? hL : low
+xH    = useHtf ? hH : high
+var float bull = na
+var float bullInv = na
+var int   bullBar = na
+var bool  bullHit = false
+var float bear = na
+var float bearInv = na
+var int   bearBar = na
+var bool  bearHit = false
+if xUp
+    bull := xC
+    bullInv := xL
+    bullBar := bar_index
+    bullHit := false
+if xDn
+    bear := xC
+    bearInv := xH
+    bearBar := bar_index
+    bearHit := false
+if not na(bull) and (close < bullInv or (maxAge > 0 and bar_index - bullBar > maxAge))
+    bull := na
+if not na(bear) and (close > bearInv or (maxAge > 0 and bar_index - bearBar > maxAge))
+    bear := na
+plot(bull, "Bull RSI", bullCol, 2, plot.style_steplinebr)
+plot(bear, "Bear RSI", bearCol, 2, plot.style_steplinebr)
+
+// ── 2. Previous session POC (from 1-minute candles) ─────────────────────
+[lO, lH, lL, lC, lV, lT] = request.security_lower_tf(syminfo.tickerid, ltf, [open, high, low, close, volume, time])
+var map<int, float> prof = map.new<int, float>()
+var float pPOC = na
+if newSess and map.size(prof) > 0
+    ks = map.keys(prof)
+    best = -1.0
+    for k in ks
+        v = map.get(prof, k)
+        if v > best
+            best := v
+            pPOC := (k + 0.5) * vpBin
+    map.clear(prof)
+n = array.size(lT)
+if n > 0
+    for j = 0 to n - 1
+        k = int(math.floor((array.get(lH, j) + array.get(lL, j) + array.get(lC, j)) / 3 / vpBin))
+        map.put(prof, k, nz(map.get(prof, k)) + array.get(lV, j))
+plot(pPOC, "Prev session POC", color.new(color.yellow, 10), 2, plot.style_stepline)
+
+alignTol = alignAtr * atr
+touchTol = touchAtr * atr
+bullAligned = not na(bull) and not na(pPOC) and math.abs(bull - pPOC) <= alignTol
+bearAligned = not na(bear) and not na(pPOC) and math.abs(bear - pPOC) <= alignTol
+
+// ── 3. Delta Fib: biggest |volume delta| anchor candle of this session ──
+ancMs = ancMin * 60000
+ltfMs = timeframe.in_seconds(ltf) * 1000
+var int   bId = na
+var int   bSess = na
+var int   bT = na
+var float bO = na
+var float bH = na
+var float bL = na
+var float bD = 0.0
+var float sMax = 0.0
+var float avgAbs = na
+var float aH = na
+var float aL = na
+var int   aDir = 0
+var int   aT = na
+var float aMult = na
+var float aDelta = na
+var float mExt = na
+var bool  zoneHit = false
+var box   zBox = na
+var line  l0 = na
+var line  l1 = na
+var bool  newAnchor = false
+newAnchor := false
+if newSess
+    sMax := 0.0
+    aH := na
+    aL := na
+    aDir := 0
+    zBox := na
+    l0 := na
+    l1 := na
+if n > 0
+    for j = 0 to n - 1
+        t = array.get(lT, j)
+        id = int(math.floor(t / ancMs))
+        if na(bId) or id != bId
+            bId := id
+            bSess := sessId
+            bT := id * ancMs
+            bO := array.get(lO, j)
+            bH := array.get(lH, j)
+            bL := array.get(lL, j)
+            bD := 0.0
+        bH := math.max(bH, array.get(lH, j))
+        bL := math.min(bL, array.get(lL, j))
+        o = array.get(lO, j)
+        c = array.get(lC, j)
+        bD += c > o ? array.get(lV, j) : c < o ? -array.get(lV, j) : 0.0
+        if t + ltfMs >= (bId + 1) * ancMs                     // anchor candle complete
+            ad = math.abs(bD)
+            avgAbs := na(avgAbs) ? ad : avgAbs * 0.97 + ad * 0.03
+            if bSess == sessId and ad > sMax and bH > bL
+                sMax := ad
+                aH := bH
+                aL := bL
+                aDir := bD > 0 ? 1 : -1
+                aT := bT
+                aDelta := bD
+                aMult := avgAbs > 0 ? ad / avgAbs : na
+                mExt := aDir == 1 ? bH : bL
+                zoneHit := false
+                newAnchor := true
+            bId := na
+if aDir != 0 and not newAnchor
+    mExt := aDir == 1 ? math.max(mExt, high) : math.min(mExt, low)
+base = aDir == 1 ? aL : aH
+ext  = fibMode == "Move" ? mExt : (aDir == 1 ? aH : aL)
+rng  = ext - base                                              // + for bull, − for bear
+zA   = aDir != 0 ? ext - fibA * rng : na
+zB   = aDir != 0 ? ext - fibB * rng : na
+zTop = math.max(zA, zB)
+zBot = math.min(zA, zB)
+inZone = aDir != 0 and high >= zBot and low <= zTop and not newAnchor
+
+fibCol = aDir == 1 ? bullCol : bearCol
+xR = time + timeframe.in_seconds() * 1000 * 8
+if aDir != 0
+    if newAnchor
+        box.delete(zBox)
+        line.delete(l0)
+        line.delete(l1)
+        zBox := box.new(aT, zTop, xR, zBot, xloc = xloc.bar_time, border_color = color.new(fibCol, 30),
+             bgcolor = color.new(fibCol, 80), text = str.tostring(fibA) + "–" + str.tostring(fibB) + "  Δ " + str.tostring(aDelta, format.volume)
+             + (na(aMult) ? "" : " (" + str.tostring(aMult, "0.0") + "× avg)"), text_size = size.small,
+             text_color = color.new(fibCol, 0), text_halign = text.align_right, text_valign = text.align_center)
+        if showFib
+            l0 := line.new(aT, ext, xR, ext, xloc = xloc.bar_time, color = color.new(fibCol, 40), style = line.style_dotted)
+            l1 := line.new(aT, base, xR, base, xloc = xloc.bar_time, color = color.new(fibCol, 40), style = line.style_dotted)
+    else
+        box.set_right(zBox, xR)
+        box.set_top(zBox, zTop)
+        box.set_bottom(zBox, zBot)
+        line.set_x2(l0, xR)
+        line.set_y1(l0, ext)
+        line.set_y2(l0, ext)
+        line.set_x2(l1, xR)
+
+// ── Pop-ups ─────────────────────────────────────────────────────────────
+bullTouch = not na(bull) and bar_index - bullBar >= 2 and low <= bull + touchTol and high >= bull - touchTol
+bearTouch = not na(bear) and bar_index - bearBar >= 2 and high >= bear - touchTol and low <= bear + touchTol
+bullPop = bullTouch and not bullHit
+bearPop = bearTouch and not bearHit
+zonePop = inZone and not zoneHit
+if bullPop
+    bullHit := true
+if bearPop
+    bearHit := true
+if zonePop
+    zoneHit := true
+popOk = showPops and (popsAsia or sess != "Asia")
+bullBig = bullPop and (bullAligned or not bigOnlyAligned)
+bearBig = bearPop and (bearAligned or not bigOnlyAligned)
+if popOk
+    if bullBig
+        label.new(bar_index, low, "Bull RSI touch" + (bullAligned ? "\n+ prev POC ✓" : "") + (inZone and aDir == 1 ? "\n+ Fib zone ✓" : ""),
+             yloc = yloc.belowbar, style = label.style_label_up, color = color.new(bullCol, 10), textcolor = color.black, size = size.small)
+    if bearBig
+        label.new(bar_index, high, "Bear RSI touch" + (bearAligned ? "\n+ prev POC ✓" : "") + (inZone and aDir == -1 ? "\n+ Fib zone ✓" : ""),
+             yloc = yloc.abovebar, style = label.style_label_down, color = color.new(bearCol, 10), textcolor = color.white, size = size.small)
+    if zonePop and not bullBig and not bearBig
+        label.new(bar_index, aDir == 1 ? low : high, "Fib " + str.tostring(fibA) + "–" + str.tostring(fibB),
+             yloc = aDir == 1 ? yloc.belowbar : yloc.abovebar, style = aDir == 1 ? label.style_label_up : label.style_label_down,
+             color = color.new(fibCol, 40), textcolor = color.white, size = size.tiny)
+plotshape(popOk and bullPop and not bullBig, "Bull RSI touch (small)", shape.triangleup, location.belowbar, bullCol, size = size.tiny)
+plotshape(popOk and bearPop and not bearBig, "Bear RSI touch (small)", shape.triangledown, location.abovebar, bearCol, size = size.tiny)
+
+alertcondition(bullPop and bullAligned, "Bull RSI + POC touch", "Gold: price at bull RSI level aligned with prev session POC")
+alertcondition(bearPop and bearAligned, "Bear RSI + POC touch", "Gold: price at bear RSI level aligned with prev session POC")
+alertcondition(bullPop, "Bull RSI touch", "Gold: price touched the bull RSI level")
+alertcondition(bearPop, "Bear RSI touch", "Gold: price touched the bear RSI level")
+alertcondition(zonePop, "Delta Fib zone", "Gold: price entered the delta Fib 0.5–0.64 zone")
+
+// ── Panel ───────────────────────────────────────────────────────────────
+var table pnl = table.new(position.bottom_right, 3, 5, bgcolor = color.new(color.black, 25), border_width = 1)
+dist(x) => na(x) ? "—" : str.tostring(math.abs(close - x) * 10, "0") + " pips " + (close > x ? "above" : "below")
+if showPanel and barstate.islast
+    table.cell(pnl, 0, 0, "Entry map · " + sess, text_color = color.white, text_size = size.small)
+    table.merge_cells(pnl, 0, 0, 2, 0)
+    table.cell(pnl, 0, 1, "Bull RSI", text_color = bullCol, text_size = size.small)
+    table.cell(pnl, 1, 1, na(bull) ? "—" : p2(bull) + " · " + dist(bull), text_color = color.white, text_size = size.small)
+    table.cell(pnl, 2, 1, bullAligned ? "POC ✓" : "", text_color = color.yellow, text_size = size.small)
+    table.cell(pnl, 0, 2, "Bear RSI", text_color = bearCol, text_size = size.small)
+    table.cell(pnl, 1, 2, na(bear) ? "—" : p2(bear) + " · " + dist(bear), text_color = color.white, text_size = size.small)
+    table.cell(pnl, 2, 2, bearAligned ? "POC ✓" : "", text_color = color.yellow, text_size = size.small)
+    table.cell(pnl, 0, 3, "Prev POC", text_color = color.yellow, text_size = size.small)
+    table.cell(pnl, 1, 3, na(pPOC) ? "—" : p2(pPOC) + " · " + dist(pPOC), text_color = color.white, text_size = size.small)
+    table.cell(pnl, 2, 3, "", text_size = size.small)
+    table.cell(pnl, 0, 4, "Δ Fib " + str.tostring(ancMin) + "m", text_color = aDir == 0 ? color.gray : fibCol, text_size = size.small)
+    table.cell(pnl, 1, 4, aDir == 0 ? "waiting for session data" : (aDir == 1 ? "buy zone " : "sell zone ") + p2(zBot) + "–" + p2(zTop),
+         text_color = color.white, text_size = size.small)
+    table.cell(pnl, 2, 4, inZone ? "IN ZONE" : "", text_color = fibCol, text_size = size.small)
