@@ -66,8 +66,10 @@
   },
   {
    "date": "2026-12-23T13:30:00+00:00",
+   "dxy": 0.345,
    "forecast": "0.2%",
-   "previous": "0.3%"
+   "previous": "0.3%",
+   "score": -1
   }
  ],
  "Core PPI m/m": [
@@ -141,8 +143,10 @@
  "Final GDP q/q": [
   {
    "date": "2026-12-23T13:30:00+00:00",
+   "dxy": 0.345,
    "forecast": "4.3%",
-   "previous": "4.3%"
+   "previous": "4.3%",
+   "score": -1
   }
  ],
  "Flash Manufacturing PMI": [
