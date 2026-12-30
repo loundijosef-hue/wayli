@@ -102,8 +102,10 @@
  "FOMC Meeting Minutes": [
   {
    "date": "2026-12-30T19:00:00+00:00",
+   "dxy": -0.057,
    "forecast": "",
-   "previous": ""
+   "previous": "",
+   "score": 1
   }
  ],
  "FOMC Member Waller Speaks": [
